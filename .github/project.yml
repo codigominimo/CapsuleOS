@@ -1,0 +1,14 @@
+name: CapsuleOS
+description: >
+  Máquina virtual para Windows escrita en Rust, con CPU x86-64 emulada parcial, discos y dispositivos básicos, probada con programas de ejemplo.
+  Todavía no arranca un sistema operativo real.
+status: experimental
+phase: development
+category: virtualization
+goals:
+  - Llevar un sistema operativo listo para usar en un único archivo .exe de Windows
+  - Ejecutarlo sin instalar VirtualBox, VMware ni QEMU
+  - Compartir entornos ya preparados para clase, pruebas o demostraciones
+  - Probar cosas en un entorno aislado conservando intacto el disco original
+roadmap:
+  current: "Hito M12: firmware BIOS y UEFI, con avances en la compatibilidad con SeaBIOS"
