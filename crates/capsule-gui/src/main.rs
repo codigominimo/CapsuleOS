@@ -31,6 +31,7 @@
 
 use capsule_boot::HDRS_MAGIC;
 mod capsule;
+mod window;
 use capsule::{run_boot_linux, run_pack};
 use capsule_bundle::{CapsuleBundle, CapsuleManifest, PayloadCompression};
 use capsule_core::types::{ByteSize, GuestAddress};

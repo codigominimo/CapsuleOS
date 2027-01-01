@@ -9,7 +9,8 @@ use std::io::{Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
-use std::time::Duration;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 use windows_sys::Win32::System::Console::{
     GetConsoleMode, GetStdHandle, SetConsoleMode, SetConsoleOutputCP, ENABLE_ECHO_INPUT,
     ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, ENABLE_PROCESSED_OUTPUT,
@@ -23,6 +24,9 @@ pub const KIND: &str = "linux-capsule";
 const CMDLINE: &str =
     "console=ttyS0 earlyprintk=serial,ttyS0,115200 nokaslr nolapic noapic tsc=reliable";
 const MEMORY_MIB: u32 = 512;
+// Con ventana, la consola principal del guest es la pantalla; la serie sigue dando el log.
+const WINDOW_CMDLINE: &str = " console=tty0";
+const SCREEN: (u16, u16) = (1024, 768);
 
 /// Disco vacío de solo lectura: la base de una cápsula, sin ocupar espacio en el `.exe`.
 struct ZeroDisk(u64);
@@ -106,6 +110,7 @@ fn run_linux(
     cmdline: &str,
     memory_mib: u32,
     disk: Option<Box<dyn BlockDevice>>,
+    window: bool,
 ) -> Result<(), Box<dyn Error>> {
     // Se usa WHPX si esta disponible; si no, la CPU emulada. CAPSULE_BACKEND=software la fuerza.
     let backend = if std::env::var_os("CAPSULE_BACKEND").is_some_and(|v| v == "software") {
@@ -130,7 +135,12 @@ fn run_linux(
     if let Some(disk) = disk {
         vm.attach_virtio_disk(disk);
     }
-    let info = vm.load_linux(kernel, cmdline, initrd)?;
+    let mut cmdline = cmdline.to_string();
+    let framebuffer = window.then(|| {
+        cmdline.push_str(WINDOW_CMDLINE);
+        vm.enable_framebuffer(SCREEN.0, SCREEN.1)
+    });
+    let info = vm.load_linux(kernel, &cmdline, initrd)?;
     if info.entry64.is_none() {
         return Err("el kernel no ofrece punto de entrada de 64 bits".into());
     }
@@ -157,7 +167,24 @@ fn run_linux(
     // Con initrd la sesión es interactiva; sin él, basta con ver el arranque.
     let seconds = if initrd.is_some() { u64::from(u32::MAX) } else { 20 };
     let mut held = Vec::new();
-    let result = vm.run_linux_for(Duration::from_secs(seconds), Some(&rx), |bytes| {
+    let screen = window.then(|| crate::window::open("CapsuleOS", SCREEN.0, SCREEN.1));
+    let mut frame = vec![0u8; framebuffer.map_or(0, |fb| fb.len())];
+    let mut painted = Instant::now();
+    let hook = |vm: &mut VirtualMachine| {
+        let Some(screen) = &screen else { return true };
+        while let Ok(codes) = screen.keys.try_recv() {
+            vm.inject_ps2_scancodes(&codes);
+        }
+        if painted.elapsed() >= Duration::from_millis(33) {
+            painted = Instant::now();
+            vm.read_framebuffer(&mut frame);
+            if let Ok(mut pixels) = screen.pixels.lock() {
+                pixels.copy_from_slice(&frame);
+            }
+        }
+        !screen.closed.load(Ordering::Relaxed)
+    };
+    let sink = |bytes: &[u8]| {
         let mut out = std::io::stdout();
         if raw {
             let _ = out.write_all(bytes);
@@ -175,7 +202,8 @@ fn run_linux(
             }
         }
         let _ = out.flush();
-    });
+    };
+    let result = vm.run_linux_with(Duration::from_secs(seconds), Some(&rx), sink, hook);
     if let Some(modes) = console {
         restore_console(modes);
     }
@@ -184,9 +212,11 @@ fn run_linux(
     Ok(())
 }
 
-/// `boot-linux <kernel> [initrd|-] [cmdline] [--disk <imagen>]`
+/// `boot-linux <kernel> [initrd|-] [cmdline] [--disk <imagen>] [--window]`
 pub fn run_boot_linux(args: &[String]) -> Result<(), Box<dyn Error>> {
     let mut args = args.to_vec();
+    let window = args.iter().any(|a| a == "--window");
+    args.retain(|a| a != "--window");
     let mut disk = None;
     if let Some(i) = args.iter().position(|a| a == "--disk") {
         let image = args.get(i + 1).ok_or("falta la imagen tras --disk")?.clone();
@@ -202,7 +232,7 @@ pub fn run_boot_linux(args: &[String]) -> Result<(), Box<dyn Error>> {
         None => None,
     };
     let cmdline = args.get(2).map_or(CMDLINE, String::as_str);
-    run_linux(&kernel, initrd.as_deref(), cmdline, MEMORY_MIB, disk)
+    run_linux(&kernel, initrd.as_deref(), cmdline, MEMORY_MIB, disk, window)
 }
 
 /// `pack <kernel> <initrd> <salida.exe> [MiB de disco]`
@@ -262,5 +292,6 @@ pub fn run_capsule(exe: &Path, bundle: &CapsuleBundle) -> Result<(), Box<dyn Err
         None => None,
     };
     let cmdline = manifest.kernel_cmdline.as_deref().unwrap_or(CMDLINE);
-    run_linux(kernel, Some(initrd), cmdline, manifest.memory_mib, disk)
+    let window = std::env::var_os("CAPSULE_WINDOW").is_some_and(|v| v == "1");
+    run_linux(kernel, Some(initrd), cmdline, manifest.memory_mib, disk, window)
 }

@@ -31,7 +31,7 @@ La idea: descargas `Alpine.exe`, haces doble clic y se abre una ventana con Alpi
 | Discos RAW y VHD, con cambios guardados aparte (copy-on-write) | Funciona en las pruebas |
 | Dispositivos virtuales (puerto serie, disco IDE, PCI, teclado, ratón) | Versiones básicas |
 | Red (virtio-net con NAT) | DHCP, DNS, UDP y conexiones TCP salientes; `apk` instala paquetes en Alpine. Sin conexiones entrantes. Las consultas DNS se reenvían a 8.8.8.8 |
-| Vídeo | Framebuffer básico |
+| Vídeo | Con `--window`, la consola de Alpine sale en una ventana propia de 1024x768 (solo texto, teclado en distribución de EE. UU.) |
 | Firmware BIOS / UEFI | Solo un BIOS mínimo propio; SeaBIOS y OVMF no están soportados |
 | Crear un `.exe` que arranque Linux | Funciona con Alpine (`pack`); sin la Plataforma del hipervisor de Windows también arranca, mucho más despacio |
 | Arrancar Ubuntu, Debian, FreeBSD o Windows | **No soportado** (Alpine sí, siguiendo los pasos de más abajo) |
@@ -113,6 +113,8 @@ fsutil file createnew alpine.img 268435456
 La primera vez instala Alpine en el disco. Los cambios se guardan en `alpine.img.cow` y se sale con `poweroff`.
 
 Las teclas llegan a Alpine según se pulsan (Tab, flechas y Ctrl+C incluidas) y la sesión toma el tamaño de la ventana al abrirse. Si cambias el tamaño después, ejecuta `resize`.
+
+Añadiendo `--window` a `boot-linux`, o con la variable de entorno `CAPSULE_WINDOW=1` en una cápsula, la sesión se abre en una ventana propia en lugar de la consola. Todavía es opcional porque el teclado de esa ventana usa la distribución de EE. UU. (en un teclado español cambian los símbolos y no hay `ñ`) y no permite copiar y pegar. El initramfs tiene que haberse creado con la versión actual del script.
 
 ### Una cápsula: Alpine en un solo `.exe`
 

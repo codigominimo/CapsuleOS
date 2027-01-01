@@ -15,7 +15,7 @@ use crate::config::{VmBackendKind, VmConfig};
 use crate::device::VirtualDevice;
 use crate::state::{VcpuExit, VmStatus};
 use crate::traits::VmmError;
-use capsule_boot::{LinuxBootInfo, LinuxKernelLoader};
+use capsule_boot::{Framebuffer, LinuxBootInfo, LinuxKernelLoader};
 use capsule_core::types::GuestAddress;
 use capsule_cpu::long::{IoBus, LongCpu, LongExit};
 use capsule_cpu::{CpuExitReason, Registers, SimpleVcpu};
@@ -86,6 +86,7 @@ impl<'a> MemoryBus for VmBus<'a> {
 pub struct VirtualMachine {
     pub config: VmConfig,
     pub memory: GuestMemory,
+    framebuffer: Option<Framebuffer>,
     exec: ExecutionBackend,
     pub devices: Vec<Box<dyn VirtualDevice>>,
     pub status: VmStatus,
@@ -123,6 +124,7 @@ impl VirtualMachine {
         let mut vm = Self {
             config,
             memory,
+            framebuffer: None,
             exec,
             devices: Vec::new(),
             status: VmStatus::Created,
@@ -145,6 +147,7 @@ impl VirtualMachine {
         let mut vm = Self {
             config,
             memory,
+            framebuffer: None,
             exec: ExecutionBackend::Whpx(p),
             devices: Vec::new(),
             status: VmStatus::Created,
@@ -413,11 +416,12 @@ impl VirtualMachine {
         cmdline: &str,
         initramfs_bytes: Option<&[u8]>,
     ) -> Result<LinuxBootInfo, VmmError> {
-        let boot_info = LinuxKernelLoader::load(
+        let boot_info = LinuxKernelLoader::load_with_framebuffer(
             &mut self.memory,
             kernel_bytes,
             cmdline,
             initramfs_bytes,
+            self.framebuffer,
         )
         .map_err(|e| VmmError::InitializationFailed(e))?;
 
@@ -463,6 +467,23 @@ impl VirtualMachine {
         Ok(boot_info)
     }
 
+    /// Reserva una pantalla al final de la RAM. Debe llamarse antes de `load_linux`.
+    pub fn enable_framebuffer(&mut self, width: u16, height: u16) -> Framebuffer {
+        const MIB: u64 = 1 << 20;
+        let len = u64::from(width) * u64::from(height) * 4;
+        let addr = self.memory.size() as u64 - len.next_multiple_of(4 * MIB);
+        let fb = Framebuffer { addr, width, height };
+        self.framebuffer = Some(fb);
+        fb
+    }
+
+    /// Copia los píxeles de la pantalla; `buf` debe medir `Framebuffer::len`.
+    pub fn read_framebuffer(&self, buf: &mut [u8]) {
+        if let Some(fb) = self.framebuffer {
+            let _ = self.memory.read_bytes(GuestAddress::new(fb.addr), buf);
+        }
+    }
+
     /// Conecta un disco virtio-blk al bus PCI.
     pub fn attach_virtio_disk(&mut self, disk: Box<dyn capsule_storage::BlockDevice>) {
         if let Some(pci) = self.devices.iter_mut().find_map(|d| d.as_any_mut().downcast_mut::<PciBus>()) {
@@ -485,7 +506,18 @@ impl VirtualMachine {
         &mut self,
         timeout: Duration,
         input: Option<&std::sync::mpsc::Receiver<Vec<u8>>>,
+        sink: impl FnMut(&[u8]),
+    ) -> Result<bool, VmmError> {
+        self.run_linux_with(timeout, input, sink, |_| true)
+    }
+
+    /// Como `run_linux_for`, llamando a `hook` entre salidas del guest. Si devuelve `false`, para.
+    pub fn run_linux_with(
+        &mut self,
+        timeout: Duration,
+        input: Option<&std::sync::mpsc::Receiver<Vec<u8>>>,
         mut sink: impl FnMut(&[u8]),
+        mut hook: impl FnMut(&mut Self) -> bool,
     ) -> Result<bool, VmmError> {
         let canceller = match &self.exec {
             ExecutionBackend::Whpx(p) => Some(p.canceller()),
@@ -508,6 +540,9 @@ impl VirtualMachine {
                     if let Some(uart) = self.devices.iter_mut().find_map(|d| d.as_any_mut().downcast_mut::<Uart16550>()) {
                         uart.queue_input(&bytes);
                     }
+                }
+                if !hook(self) {
+                    break Ok(false);
                 }
                 let step = self.step_once();
                 let out = self.take_serial_output();

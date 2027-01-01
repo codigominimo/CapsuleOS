@@ -30,7 +30,7 @@ $bb mkdir -p /modloop /out
 $bb mount -t squashfs -o loop,ro /modloop-virt /modloop
 $bb mount --bind /modloop/modules /usr/lib/modules
 before=$($bb cut -d' ' -f1 /proc/modules)
-for m in virtio_blk virtio_net af_packet ext4; do $bb modprobe $m; done
+for m in virtio_blk virtio_net af_packet ext4 simpledrm; do $bb modprobe $m; done
 # /proc/modules lista primero el ultimo cargado: se invierte para respetar dependencias.
 for m in $($bb cut -d' ' -f1 /proc/modules | $bb sed '1!G;h;$!d'); do
     echo "$before" | $bb grep -qx "$m" && continue
@@ -113,7 +113,16 @@ if [ -e /sys/class/net/eth0 ]; then
     udhcpc -i eth0 -q -n >/dev/null 2>&1 || echo "capsule: sin red"
 fi
 echo "Alpine $(cat /etc/alpine-release) en CapsuleOS. Escribe 'poweroff' para salir."
+tty=ttyS0
+# Si la máquina tiene pantalla (capsule --window), la sesión va en ella.
+if grep -q 'console=tty0' /proc/cmdline; then
+    tty=tty1
+fi
 while true; do
+    if [ $tty = tty1 ]; then
+        setsid -c sh -l </dev/tty1 >/dev/tty1 2>&1
+        continue
+    fi
     # El puerto serie no informa del tamaño: resize se lo pregunta a la consola de Windows.
     setsid -c sh -c 'resize >/dev/null; exec sh -l' </dev/ttyS0 >/dev/ttyS0 2>&1
 done

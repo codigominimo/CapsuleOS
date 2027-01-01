@@ -7,6 +7,6 @@ pub mod bootparams;
 pub mod loader;
 pub mod pagetables;
 
-pub use bootparams::{BootParams, E820Entry, SetupHeader, HDRS_MAGIC};
+pub use bootparams::{BootParams, E820Entry, Framebuffer, SetupHeader, HDRS_MAGIC};
 pub use loader::{LinuxBootInfo, LinuxKernelLoader, BOOT_PARAMS_ADDR, CMDLINE_ADDR, KERNEL_LOAD_ADDR};
 pub use pagetables::{setup_identity_pagetables, PDPT_ADDRESS, PD_ADDRESS, PML4_ADDRESS};

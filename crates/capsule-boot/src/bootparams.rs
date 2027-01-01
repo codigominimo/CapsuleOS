@@ -133,6 +133,24 @@ impl SetupHeader {
     }
 }
 
+/// Pantalla lineal de 32 bits (XRGB) en un tramo reservado de la RAM del guest.
+#[derive(Debug, Clone, Copy)]
+pub struct Framebuffer {
+    pub addr: u64,
+    pub width: u16,
+    pub height: u16,
+}
+
+impl Framebuffer {
+    pub fn len(&self) -> usize {
+        usize::from(self.width) * usize::from(self.height) * 4
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
 /// Parámetros de arranque del kernel (Zero-Page en GPA 0x7000 o 0x10000).
 pub struct BootParams {
     pub setup_header: SetupHeader,
@@ -140,6 +158,7 @@ pub struct BootParams {
     pub cmdline_addr: GuestAddress,
     pub initramfs_addr: Option<GuestAddress>,
     pub initramfs_size: usize,
+    pub framebuffer: Option<Framebuffer>,
 }
 
 impl BootParams {
@@ -150,6 +169,7 @@ impl BootParams {
             cmdline_addr,
             initramfs_addr: None,
             initramfs_size: 0,
+            framebuffer: None,
         }
     }
 
@@ -169,6 +189,20 @@ impl BootParams {
         // 1. Copiar y configurar SetupHeader (offset 0x1F1 a 0x290)
         page[0x1F1..0x1F1 + self.setup_header.raw.len()].copy_from_slice(&self.setup_header.raw);
         page[0x1F1] = self.setup_header.setup_sects;
+
+        // screen_info: con VIDEO_TYPE_VLFB el kernel crea un "simple-framebuffer".
+        if let Some(fb) = self.framebuffer {
+            page[0x0F] = 0x23; // orig_video_isVGA = VIDEO_TYPE_VLFB
+            page[0x12..0x14].copy_from_slice(&fb.width.to_le_bytes());
+            page[0x14..0x16].copy_from_slice(&fb.height.to_le_bytes());
+            page[0x16..0x18].copy_from_slice(&32u16.to_le_bytes());
+            page[0x18..0x1C].copy_from_slice(&(fb.addr as u32).to_le_bytes());
+            // En VLFB el tamaño va en bloques de 64 KB.
+            page[0x1C..0x20].copy_from_slice(&(fb.len().div_ceil(0x10000) as u32).to_le_bytes());
+            page[0x24..0x26].copy_from_slice(&(fb.width * 4).to_le_bytes());
+            // Tamaño y posición de rojo, verde, azul y reservado.
+            page[0x26..0x2E].copy_from_slice(&[8, 16, 8, 8, 8, 0, 8, 24]);
+        }
         page[0x202..0x206].copy_from_slice(&HDRS_MAGIC.to_le_bytes());
         page[0x206..0x208].copy_from_slice(&self.setup_header.version.to_le_bytes());
         page[0x210] = 0xFF; // type_of_loader: Qemu/VMM loader

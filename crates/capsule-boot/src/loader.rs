@@ -1,6 +1,6 @@
 //! Cargador de kernel Linux (bzImage / vmlinuz direct boot).
 
-use crate::bootparams::{BootParams, SetupHeader, E820_RAM, E820_RESERVED};
+use crate::bootparams::{BootParams, Framebuffer, SetupHeader, E820_RAM, E820_RESERVED};
 use crate::pagetables::setup_identity_pagetables;
 use capsule_core::types::GuestAddress;
 use capsule_memory::GuestMemory;
@@ -32,6 +32,19 @@ impl LinuxKernelLoader {
         cmdline: &str,
         initramfs_bytes: Option<&[u8]>,
     ) -> Result<LinuxBootInfo, String> {
+        Self::load_with_framebuffer(mem, kernel_bytes, cmdline, initramfs_bytes, None)
+    }
+
+    /// Como `load`, reservando además una pantalla en la RAM del guest.
+    pub fn load_with_framebuffer(
+        mem: &mut GuestMemory,
+        kernel_bytes: &[u8],
+        cmdline: &str,
+        initramfs_bytes: Option<&[u8]>,
+        framebuffer: Option<Framebuffer>,
+    ) -> Result<LinuxBootInfo, String> {
+        // La pantalla y lo que haya por encima quedan fuera de la RAM que usa el kernel.
+        let ram_top = framebuffer.map_or(mem.size() as u64, |fb| fb.addr);
         // 1. Parsear y validar el SetupHeader
         let setup_header = SetupHeader::parse(kernel_bytes)?;
 
@@ -61,8 +74,8 @@ impl LinuxKernelLoader {
             if !initramfs.is_empty() {
                 // Al final de la RAM (alineado a 4 KB) para que el kernel pueda descomprimirse debajo
                 let limit = match setup_header.initrd_addr_max {
-                    0 => mem.size() as u64,
-                    max => (mem.size() as u64).min(max as u64 + 1),
+                    0 => ram_top,
+                    max => ram_top.min(max as u64 + 1),
                 };
                 let start = limit.saturating_sub(initramfs.len() as u64) & !0xFFF;
                 let initramfs_start = GuestAddress::new(start.max(0x0100_0000));
@@ -86,7 +99,8 @@ impl LinuxKernelLoader {
         boot_params.initramfs_addr = initramfs_addr_opt;
         boot_params.initramfs_size = initramfs_size;
 
-        let total_mem = mem.size() as u64;
+        boot_params.framebuffer = framebuffer;
+        let total_mem = ram_top;
 
         // Región baja: 0 a 640 KB
         boot_params.add_e820_entry(0x00000000, 0x0009FC00, E820_RAM);
@@ -95,6 +109,10 @@ impl LinuxKernelLoader {
         // Memoria extendida: 1 MB al tope de la memoria RAM guest
         if total_mem > 0x00100000 {
             boot_params.add_e820_entry(0x00100000, total_mem - 0x00100000, E820_RAM);
+        }
+
+        if let Some(fb) = framebuffer {
+            boot_params.add_e820_entry(fb.addr, mem.size() as u64 - fb.addr, E820_RESERVED);
         }
 
         // 7. Serializar y escribir BootParams (Zero-Page) en GPA 0x7000
