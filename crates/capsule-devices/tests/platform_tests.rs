@@ -1,4 +1,4 @@
-﻿use capsule_devices::{PciBus, Pic8259, Pit8254, RtcCmos};
+use capsule_devices::{PciBus, Pic8259, Pit8254, RtcCmos};
 
 #[test]
 fn pic8259_initialization_and_imr() {
@@ -93,20 +93,26 @@ fn pit8254_channel0_mode2_raises_irq0_pulse() {
     assert!(pulses >= 1, "PIT canal 0 (modo 2) debe generar al menos un pulso IRQ0");
 }
 
+/// El RTC entrega la hora en BCD por defecto.
+fn from_bcd(v: u32) -> u32 {
+    assert!(v & 0x0F <= 9 && v >> 4 <= 9, "no es BCD: {v:#04x}");
+    (v >> 4) * 10 + (v & 0x0F)
+}
+
 #[test]
 fn rtc_cmos_reports_time_and_preserves_registers() {
     let mut rtc = RtcCmos::new();
     // seconds
     rtc.write_io(0x70, 0x00, 1);
-    let sec = rtc.read_io(0x71, 1) & 0xFF;
+    let sec = from_bcd(rtc.read_io(0x71, 1) & 0xFF);
     assert!(sec <= 59, "segundos RTC fuera de rango: {sec}");
     // minutes
     rtc.write_io(0x70, 0x02, 1);
-    let min = rtc.read_io(0x71, 1) & 0xFF;
+    let min = from_bcd(rtc.read_io(0x71, 1) & 0xFF);
     assert!(min <= 59, "minutos RTC fuera de rango: {min}");
     // hours (24h)
     rtc.write_io(0x70, 0x04, 1);
-    let hour = rtc.read_io(0x71, 1) & 0xFF;
+    let hour = from_bcd(rtc.read_io(0x71, 1) & 0xFF);
     assert!(hour <= 23, "hora RTC fuera de rango: {hour}");
 
     // Registro de propósito general CMOS (0x10) debe conservar escritura
