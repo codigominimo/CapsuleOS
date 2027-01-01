@@ -4,8 +4,8 @@
 
 La idea: descargas `Alpine.exe`, haces doble clic y se abre una ventana con Alpine Linux funcionando. Sin instalar VirtualBox, VMware ni QEMU, y sin configurar una máquina virtual.
 
-> **Estado: experimental. Todavía no arranca un sistema operativo real.**
-> Lo que hay hoy son las piezas de una máquina virtual escrita en Rust, probadas con programas de ejemplo. Si buscas ejecutar Linux o Windows ahora mismo, usa VirtualBox, VMware o QEMU.
+> **Estado: experimental. Por ahora el único sistema que arranca es Alpine Linux, con consola de texto.**
+> No hay un `Alpine.exe` para descargar: se crea siguiendo [los pasos de más abajo](#cómo-probarlo). Si necesitas Windows, otras distribuciones o escritorio gráfico, usa VirtualBox, VMware o QEMU.
 
 ## ¿Para qué sirve?
 
@@ -33,7 +33,7 @@ La idea: descargas `Alpine.exe`, haces doble clic y se abre una ventana con Alpi
 | Red (virtio-net con NAT) | DHCP, DNS, UDP y conexiones TCP salientes; `apk` instala paquetes en Alpine. Sin conexiones entrantes. Las consultas DNS se reenvían a 8.8.8.8 |
 | Vídeo | Framebuffer básico |
 | Firmware BIOS / UEFI | Solo un BIOS mínimo propio; SeaBIOS y OVMF no están soportados |
-| Crear un `.exe` que arranque Linux | Funciona con Alpine (`pack`), en Windows con la Plataforma del hipervisor activada |
+| Crear un `.exe` que arranque Linux | Funciona con Alpine (`pack`); sin la Plataforma del hipervisor de Windows también arranca, mucho más despacio |
 | Arrancar Ubuntu, Debian, FreeBSD o Windows | **No soportado** (Alpine sí, siguiendo los pasos de más abajo) |
 | ARM64 y RISC-V | No implementado |
 
