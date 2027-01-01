@@ -9,6 +9,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, EndPaint, InvalidateRect, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
     DIB_RGB_COLORS, PAINTSTRUCT, SRCCOPY,
 };
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -71,6 +72,8 @@ fn run(title: Vec<u16>, state: State) {
             lpfnWndProc: Some(wnd_proc),
             lpszClassName: class.as_ptr(),
             hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
+            // El icono 1 lo incrusta build.rs.
+            hIcon: LoadIconW(GetModuleHandleW(std::ptr::null()), 1 as *const u16),
             ..std::mem::zeroed()
         };
         RegisterClassW(&wc);
