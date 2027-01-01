@@ -439,7 +439,7 @@ impl IdeController {
 
         let mut buf = vec![0u8; 512];
         // Word 0: general configuration (non-removable, ATA device)
-        put_u16_le(&mut buf, 0 * 2, 0x0040);
+        put_u16_le(&mut buf, 0, 0x0040);
         // Word 1/3/6: CHS dummy geometry
         put_u16_le(&mut buf, 1 * 2, 16383);
         put_u16_le(&mut buf, 3 * 2, 16);
@@ -476,7 +476,7 @@ impl IdeController {
         }
         let mut buf = vec![0u8; 512];
         // Word 0: ATAPI device, CD-ROM (5), removable, packet size 12 bytes (0)
-        put_u16_le(&mut buf, 0 * 2, 0x8580);
+        put_u16_le(&mut buf, 0, 0x8580);
         put_ata_string(&mut buf, 10 * 2, 20, "CAPSULEATAPI1");
         put_ata_string(&mut buf, 23 * 2, 8, "1.0");
         put_ata_string(&mut buf, 27 * 2, 40, "CapsuleOS Virtual ATAPI CDROM");

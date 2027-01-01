@@ -1,6 +1,6 @@
 # Arquitectura de CapsuleOS
 
-CapsuleOS es una plataforma de ejecución y empaquetado para Windows que permite empaquetar sistemas operativos completos dentro de ejecutables portables `.exe`. El usuario final simplemente ejecuta el binario (ej. `Ubuntu.exe`, `Windows.exe`) y obtiene una máquina virtual en ejecución sin necesidad de preinstalar hipervisores externos (VirtualBox, VMware, QEMU).
+CapsuleOS es una plataforma de ejecución y empaquetado para Windows. Su **objetivo** es meter un sistema operativo dentro de un ejecutable portable `.exe` que se abra sin instalar VirtualBox, VMware ni QEMU. **Hoy todavía no arranca un sistema operativo real**: este documento describe la arquitectura prevista, y el estado actual está en la [hoja de ruta](ROADMAP.md).
 
 ---
 

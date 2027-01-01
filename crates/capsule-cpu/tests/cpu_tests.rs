@@ -4,7 +4,8 @@ use capsule_memory::GuestMemory;
 
 fn create_test_env(code: &[u8]) -> (SimpleVcpu, GuestMemory) {
     let mut mem = GuestMemory::new(64 * 1024).expect("Fallo reservando memoria");
-    mem.write_bytes(GuestAddress::new(0), code).expect("Fallo escribiendo código");
+    mem.write_bytes(GuestAddress::new(0), code)
+        .expect("Fallo escribiendo código");
     let mut vcpu = SimpleVcpu::new(0);
     vcpu.regs.rip = 0;
     // Configurar pila en la parte alta de la memoria
@@ -35,11 +36,11 @@ fn test_loop_countdown_jnz() {
     // hlt                   ; F4
     let code = [
         0xB9, 0x0A, 0x00, 0x00, 0x00, // mov ecx, 10
-        0x31, 0xC0,                   // xor eax, eax
-        0x01, 0xC8,                   // add eax, ecx
-        0xFF, 0xC9,                   // dec ecx
-        0x75, 0xFA,                   // jnz -6 (hacia add eax, ecx)
-        0xF4,                         // hlt
+        0x31, 0xC0, // xor eax, eax
+        0x01, 0xC8, // add eax, ecx
+        0xFF, 0xC9, // dec ecx
+        0x75, 0xFA, // jnz -6 (hacia add eax, ecx)
+        0xF4, // hlt
     ];
 
     let (mut vcpu, mut mem) = create_test_env(&code);
@@ -48,7 +49,10 @@ fn test_loop_countdown_jnz() {
     // Suma de 1 a 10 = 55 (0x37)
     assert_eq!(vcpu.regs.eax(), 55, "EAX debe ser la suma de 1 a 10 (55)");
     assert_eq!(vcpu.regs.ecx(), 0, "ECX debe ser 0 al salir del bucle");
-    assert!(vcpu.regs.zf(), "ZF debe estar activo al finalizar dec ecx a 0");
+    assert!(
+        vcpu.regs.zf(),
+        "ZF debe estar activo al finalizar dec ecx a 0"
+    );
 }
 
 #[test]
@@ -64,10 +68,10 @@ fn test_call_ret_stack() {
     let code = [
         0xB8, 0x05, 0x00, 0x00, 0x00, // 0: mov eax, 5
         0xE8, 0x01, 0x00, 0x00, 0x00, // 5: call +1 -> salto a RIP 11
-        0xF4,                         // 10: hlt
+        0xF4, // 10: hlt
         // 11: subrutina
-        0x83, 0xC0, 0x0A,             // 11: add eax, 10
-        0xC3,                         // 14: ret
+        0x83, 0xC0, 0x0A, // 11: add eax, 10
+        0xC3, // 14: ret
     ];
 
     let (mut vcpu, mut mem) = create_test_env(&code);
@@ -75,8 +79,14 @@ fn test_call_ret_stack() {
 
     // EAX = 5 + 10 = 15
     assert_eq!(vcpu.regs.eax(), 15, "EAX debe ser 15 tras CALL y RET");
-    assert_eq!(vcpu.regs.rsp, 0xF000, "RSP debe restaurarse a su valor original tras RET");
-    assert_eq!(vcpu.regs.rip, 11, "RIP debe haber detenido en el HLT (después del call)");
+    assert_eq!(
+        vcpu.regs.rsp, 0xF000,
+        "RSP debe restaurarse a su valor original tras RET"
+    );
+    assert_eq!(
+        vcpu.regs.rip, 11,
+        "RIP debe haber detenido en el HLT (después del call)"
+    );
 }
 
 #[test]
@@ -87,16 +97,17 @@ fn test_rex_64bit_operations() {
     // add rax, rdx                ; 48 01 D0
     // hlt                         ; F4
     let code = [
-        0x48, 0xB8, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
-        0x48, 0xBA, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
-        0x48, 0x01, 0xD0,
-        0xF4,
+        0x48, 0xB8, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x48, 0xBA, 0x00, 0x00, 0x00,
+        0x00, 0x02, 0x00, 0x00, 0x00, 0x48, 0x01, 0xD0, 0xF4,
     ];
 
     let (mut vcpu, mut mem) = create_test_env(&code);
     run_until_halt(&mut vcpu, &mut mem, 20);
 
-    assert_eq!(vcpu.regs.rax, 0x0000000300000000, "RAX debe contener 0x300000000 en 64 bits");
+    assert_eq!(
+        vcpu.regs.rax, 0x0000000300000000,
+        "RAX debe contener 0x300000000 en 64 bits"
+    );
 }
 
 #[test]
@@ -114,16 +125,10 @@ fn test_fibonacci_sequence() {
     // jnz fib_loop (-12); 75 F4
     // hlt               ; F4
     let code = [
-        0xB9, 0x07, 0x00, 0x00, 0x00,
-        0xB8, 0x00, 0x00, 0x00, 0x00,
-        0xBB, 0x01, 0x00, 0x00, 0x00,
+        0xB9, 0x07, 0x00, 0x00, 0x00, 0xB8, 0x00, 0x00, 0x00, 0x00, 0xBB, 0x01, 0x00, 0x00, 0x00,
         // fib_loop (offset 15)
-        0x89, 0xC2,
-        0x01, 0xDA,
-        0x89, 0xD8,
-        0x89, 0xD3,
-        0xFF, 0xC9,
-        0x75, 0xF4, // -12 bytes de salto
+        0x89, 0xC2, 0x01, 0xDA, 0x89, 0xD8, 0x89, 0xD3, 0xFF, 0xC9, 0x75,
+        0xF4, // -12 bytes de salto
         0xF4,
     ];
 
@@ -141,9 +146,13 @@ fn test_memory_operand_above_64k() {
     vcpu.regs.rbx = 0x1_2000;
     vcpu.regs.rax = 0x1122_3344;
     let mut big = GuestMemory::new(128 * 1024).unwrap();
-    big.write_bytes(GuestAddress::new(0), &[0x89, 0x03]).unwrap();
+    big.write_bytes(GuestAddress::new(0), &[0x89, 0x03])
+        .unwrap();
     vcpu.step(&mut big).unwrap();
-    assert_eq!(big.read_u32(GuestAddress::new(0x1_2000)).unwrap(), 0x1122_3344);
+    assert_eq!(
+        big.read_u32(GuestAddress::new(0x1_2000)).unwrap(),
+        0x1122_3344
+    );
     assert_eq!(big.read_u32(GuestAddress::new(0x2000)).unwrap(), 0);
 }
 
@@ -151,7 +160,8 @@ fn test_memory_operand_above_64k() {
 fn test_real_mode_fetches_use_cs_base_and_imm16() {
     // mov ax, 0x1234 ; jmp +2
     let mut mem = GuestMemory::new(128 * 1024).unwrap();
-    mem.write_bytes(GuestAddress::new(0x1_0000), &[0xB8, 0x34, 0x12, 0xEB, 0x02]).unwrap();
+    mem.write_bytes(GuestAddress::new(0x1_0000), &[0xB8, 0x34, 0x12, 0xEB, 0x02])
+        .unwrap();
     let mut vcpu = SimpleVcpu::new(0);
     vcpu.regs.real_mode = true;
     vcpu.regs.cs_base = 0x1_0000;
@@ -191,7 +201,8 @@ fn test_real_mode_jcc_rel16_wraps_ip() {
 fn test_real_mode_mov_16bit_operands() {
     // mov [bx], ax ; mov cx, [bx] ; call dx
     let (mut vcpu, mut mem) = real_mode_env(&[0x89, 0x07, 0x8B, 0x0F, 0xFF, 0xD2]);
-    mem.write_bytes(GuestAddress::new(0x100), &[0xEE; 4]).unwrap();
+    mem.write_bytes(GuestAddress::new(0x100), &[0xEE; 4])
+        .unwrap();
     vcpu.regs.rbx = 0x100;
     vcpu.regs.rax = 0x1234;
     vcpu.regs.rcx = 0xAAAA_0000;

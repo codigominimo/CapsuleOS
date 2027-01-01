@@ -29,10 +29,10 @@ fn test_minimal_vm_lifecycle_and_halt() {
 
     let entry_point = GuestAddress::new(0x0000);
     vm.load_code(entry_point, &guest_code)
-        .expect("Fallo al cargar cÃ³digo guest");
+        .expect("Fallo al cargar código guest");
     vm.set_rip(0);
 
-    let exit = vm.run().expect("Error durante la ejecuciÃ³n de la VM");
+    let exit = vm.run().expect("Error durante la ejecución de la VM");
 
     assert_eq!(exit, VcpuExit::Halt, "El guest debe terminar con HLT");
     assert_eq!(vm.status, VmStatus::Halted, "El estado de la VM debe ser Halted");
@@ -61,7 +61,7 @@ fn test_vm_serial_com1_linux_earlyprintk() {
     let message = b"Linux booting on CapsuleOS\n\0";
     vm.load_code(GuestAddress::new(0x100), message).unwrap();
 
-    // CÃ³digo guest que simula la rutina earlyprintk de Linux sobre UART 16550:
+    // Código guest que simula la rutina earlyprintk de Linux sobre UART 16550:
     // 0: mov esi, 0x100          ; BE 00 01 00 00
     // print_loop (5):
     // 5: mov al, [esi]           ; 8A 06
@@ -100,7 +100,7 @@ fn test_vm_serial_com1_linux_earlyprintk() {
     assert_eq!(exit, VcpuExit::Halt);
 
     // Buscar el dispositivo UART en los dispositivos registrados de la VM
-    // para verificar que recibiÃ³ la cadena transmitida
+    // para verificar que recibió la cadena transmitida
     let uart_dev = vm
         .devices
         .iter()
@@ -157,7 +157,7 @@ fn test_vm_linux_direct_boot_protocol() {
     assert_eq!(
         vm.eax(),
         0x8000,
-        "El kernel debe haber leÃ­do cmd_line_ptr = 0x8000 desde boot_params en RSI"
+        "El kernel debe haber leído cmd_line_ptr = 0x8000 desde boot_params en RSI"
     );
 }
 
@@ -179,7 +179,7 @@ fn test_vm_ide_pio_identify_and_read() {
     };
     let mut vm = VirtualMachine::new(config).expect("Fallo al crear VM");
 
-    // Disco con patrÃ³n conocido en sector 0 (LBA 0)
+    // Disco con patrón conocido en sector 0 (LBA 0)
     let mut disk = MemoryDisk::new(64, DEFAULT_SECTOR_SIZE).expect("disk");
     let mut sector0 = vec![0u8; DEFAULT_SECTOR_SIZE as usize];
     for (i, b) in sector0.iter_mut().enumerate() {
@@ -257,7 +257,7 @@ fn test_vm_ide_pio_identify_and_read() {
         .expect("read buffer");
     assert_eq!(
         buf, sector0,
-        "El sector leÃ­do por ATA PIO debe coincidir con el disco"
+        "El sector leído por ATA PIO debe coincidir con el disco"
     );
 }
 
@@ -311,7 +311,7 @@ fn test_vm_ide_pio_write_flush_persistence() {
         vm.attach_primary_master_disk(Box::new(disk))
             .expect("attach disk");
 
-        // PatrÃ³n que el guest escribirÃ¡ en LBA 2
+        // Patrón que el guest escribirá en LBA 2
         vm.memory
             .write_bytes(GuestAddress::new(0x2000), &sector2_pattern)
             .expect("write pattern to guest mem");

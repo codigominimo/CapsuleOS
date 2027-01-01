@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component clippy
+      - run: cargo +stable clippy --workspace --all-targets --locked
+      - run: cargo +stable test --workspace --locked
+      - name: Pruebas de arranque del ejecutable
+        run: |
+          foreach ($c in 'test-guest','test-boot','test-firmware','test-cdrom','test-uefi') {
+            cargo +stable run --locked -q -p capsule-gui -- $c
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

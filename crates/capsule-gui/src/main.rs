@@ -161,7 +161,7 @@ fn print_cli_summary(info: &HostInfo) {
     println!("CPU:");
     println!("  Modelo            : {}", info.cpu.brand_name);
     println!("  Fabricante        : {}", info.cpu.vendor);
-    println!("  NÃºcleos LÃ³gicos   : {}", info.cpu.logical_cores);
+    println!("  Núcleos Lógicos   : {}", info.cpu.logical_cores);
     println!(
         "  Soporte VT-x/SVM  : {}",
         if info.cpu.virtualization_supported() {
@@ -176,7 +176,7 @@ fn print_cli_summary(info: &HostInfo) {
     println!("  Disponible        : {}", info.memory.avail_phys);
     println!("  Uso actual        : {}%", info.memory.memory_load_percent);
     println!();
-    println!("VirtualizaciÃ³n:");
+    println!("Virtualización:");
     println!("  WHPX Estado       : {:?}", info.whpx);
     println!("  Detalle           : {}", info.whpx.description());
     println!();
@@ -220,7 +220,7 @@ fn run_test_guest() -> Result<(), Box<dyn std::error::Error>> {
             println!("Guest halted");
             println!();
             println!("--------------------------------------------------");
-            println!("        VerificaciÃ³n de EjecuciÃ³n Guest M1        ");
+            println!("        Verificación de Ejecución Guest M1        ");
             println!("--------------------------------------------------");
             println!(
                 "  Resultado en EAX  : 0x{:08X} (83 decimal)",
@@ -231,7 +231,7 @@ fn run_test_guest() -> Result<(), Box<dyn std::error::Error>> {
             println!("--------------------------------------------------");
         }
         other => {
-            println!("Guest saliÃ³ con estado no esperado: {:?}", other);
+            println!("Guest salió con estado no esperado: {:?}", other);
         }
     }
 
@@ -392,14 +392,14 @@ fn run_test_serial() -> Result<(), Box<dyn std::error::Error>> {
     vm.load_code(GuestAddress::new(0), &guest_code)?;
     vm.set_rip(0);
 
-    println!("Iniciando ejecuciÃ³n de kernel/guest con consola serie COM1...");
+    println!("Iniciando ejecución de kernel/guest con consola serie COM1...");
     let exit = vm.run()?;
     assert_eq!(exit, VcpuExit::Halt);
 
     println!("\n--- Salida capturada desde el puerto serie COM1 (0x3F8) ---");
     println!("{}", String::from_utf8_lossy(message).trim_end_matches('\0'));
     println!("-----------------------------------------------------------");
-    println!("Consola serial UART 16550 validada con Ã©xito (Hito M4).");
+    println!("Consola serial UART 16550 validada con éxito (Hito M4).");
     println!("==================================================");
 
     Ok(())
@@ -445,7 +445,7 @@ fn run_test_storage() -> Result<(), Box<dyn std::error::Error>> {
         for (i, b) in out.iter().enumerate() {
             assert_eq!(*b, 0xB0u8.wrapping_add(i as u8), "Lectura VHD no coincide");
         }
-        println!("  [OK] VHD fixed: create/write/flush/reopen/read (128 sectores, footer vÃ¡lido)");
+        println!("  [OK] VHD fixed: create/write/flush/reopen/read (128 sectores, footer válido)");
     }
 
     let _ = fs::remove_file(&raw_path);
@@ -550,9 +550,9 @@ fn run_ide_guest_on_disk(
     let st_read = vm.memory.read_u8(GuestAddress::new(0x0500))?;
     let st_write = vm.memory.read_u8(GuestAddress::new(0x0501))?;
     let st_flush = vm.memory.read_u8(GuestAddress::new(0x0502))?;
-    assert_eq!(st_read & 0x01, 0, "READ SECTORS reportÃ³ error ({label}, status=0x{st_read:02X})");
-    assert_eq!(st_write & 0x01, 0, "WRITE SECTORS reportÃ³ error ({label}, status=0x{st_write:02X})");
-    assert_eq!(st_flush & 0x01, 0, "FLUSH CACHE reportÃ³ error ({label}, status=0x{st_flush:02X})");
+    assert_eq!(st_read & 0x01, 0, "READ SECTORS reportó error ({label}, status=0x{st_read:02X})");
+    assert_eq!(st_write & 0x01, 0, "WRITE SECTORS reportó error ({label}, status=0x{st_write:02X})");
+    assert_eq!(st_flush & 0x01, 0, "FLUSH CACHE reportó error ({label}, status=0x{st_flush:02X})");
     println!("  [OK] {label}: guest ATA PIO READ/WRITE/FLUSH (status sin errores)");
     Ok(())
 }
@@ -586,7 +586,7 @@ fn run_test_disk() -> Result<(), Box<dyn std::error::Error>> {
         let mut disk = RawDiskImage::open(&raw_path, DEFAULT_SECTOR_SIZE)?;
         let mut lba2 = vec![0u8; sector_size];
         disk.read_sectors(2, 1, &mut lba2)?;
-        assert_eq!(lba2, pattern_lba2, "RAW: LBA2 no persistiÃ³ tras escritura guest + flush");
+        assert_eq!(lba2, pattern_lba2, "RAW: LBA2 no persistió tras escritura guest + flush");
         println!("  [OK] RAW: persistencia verificada tras cierre/reapertura");
     }
 
@@ -602,7 +602,7 @@ fn run_test_disk() -> Result<(), Box<dyn std::error::Error>> {
         let mut disk = VhdFixedDisk::open(&vhd_path, DEFAULT_SECTOR_SIZE)?;
         let mut lba2 = vec![0u8; sector_size];
         disk.read_sectors(2, 1, &mut lba2)?;
-        assert_eq!(lba2, pattern_lba2, "VHD fixed: LBA2 no persistiÃ³ tras escritura guest + flush");
+        assert_eq!(lba2, pattern_lba2, "VHD fixed: LBA2 no persistió tras escritura guest + flush");
         println!("  [OK] VHD fixed: persistencia verificada tras cierre/reapertura");
     }
 
@@ -657,7 +657,7 @@ fn run_test_cow() -> Result<(), Box<dyn std::error::Error>> {
         let mut cow = CowOverlayDisk::open(base, &raw_ov)?;
         let mut lba2 = vec![0u8; sector_size];
         cow.read_sectors(2, 1, &mut lba2)?;
-        assert_eq!(lba2, pattern_lba2, "COW/RAW: el overlay no persistiÃ³ los cambios");
+        assert_eq!(lba2, pattern_lba2, "COW/RAW: el overlay no persistió los cambios");
         let mut lba1 = vec![0u8; sector_size];
         cow.read_sectors(1, 1, &mut lba1)?;
         assert_eq!(lba1, seed_lba1, "COW/RAW: lectura de sector no modificado debe venir de base");
@@ -689,7 +689,7 @@ fn run_test_cow() -> Result<(), Box<dyn std::error::Error>> {
         let mut cow = CowOverlayDisk::open(base, &vhd_ov)?;
         let mut lba2 = vec![0u8; sector_size];
         cow.read_sectors(2, 1, &mut lba2)?;
-        assert_eq!(lba2, pattern_lba2, "COW/VHD: el overlay no persistiÃ³ los cambios");
+        assert_eq!(lba2, pattern_lba2, "COW/VHD: el overlay no persistió los cambios");
         println!("  [OK] VHD overlay persistente");
     }
 
@@ -729,7 +729,7 @@ fn run_test_network() -> Result<(), Box<dyn std::error::Error>> {
     nat.push_tx_frame(&arp_req)?;
     let arp_reply = nat
         .poll_rx_frame()
-        .ok_or("NAT: no se recibiÃ³ respuesta ARP para gateway")?;
+        .ok_or("NAT: no se recibió respuesta ARP para gateway")?;
     assert!(arp_reply.len() >= 42, "NAT: trama ARP de respuesta demasiado corta");
     assert_eq!(
         u16::from_be_bytes([arp_reply[12], arp_reply[13]]),
@@ -788,13 +788,13 @@ fn run_test_network() -> Result<(), Box<dyn std::error::Error>> {
     nat.push_tx_frame(&frame)?;
     let echo_reply = nat
         .poll_rx_frame()
-        .ok_or("NAT: no se recibiÃ³ ICMP echo reply del gateway")?;
+        .ok_or("NAT: no se recibió ICMP echo reply del gateway")?;
     assert!(echo_reply.len() >= 14 + 20 + 8, "NAT: trama ICMP de respuesta demasiado corta");
     assert_eq!(echo_reply[23], 1, "NAT: respuesta IP no es ICMP");
     assert_eq!(echo_reply[34], 0, "NAT: ICMP reply type incorrecto");
     println!("  [OK] NAT: ICMP echo reply desde gateway (10.0.2.2)");
 
-    // 3) IntegraciÃ³n VM/PCI: virtio-net presente en BDF 00:03.0, IDs y BAR0 I/O con MAC legible
+    // 3) Integración VM/PCI: virtio-net presente en BDF 00:03.0, IDs y BAR0 I/O con MAC legible
     let mut vm = VirtualMachine::new(VmConfig {
         name: "NetworkTestVM".to_string(),
         vcpu_count: 1,
@@ -873,7 +873,7 @@ fn run_test_network() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("--------------------------------------------------");
     println!("  Red M8 (NAT modo usuario + virtio-net PCI): Ã‰XITO");
-    println!("  Nota: sin MMIO/inyecciÃ³n de IRQ en CPU; virtio-net operada por sondeo (polling) y BAR I/O.");
+    println!("  Nota: sin MMIO/inyección de IRQ en CPU; virtio-net operada por sondeo (polling) y BAR I/O.");
     println!("==================================================");
     Ok(())
 }
@@ -1049,7 +1049,7 @@ fn run_test_input() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(out[1], 0x1E, "PS/2 data: scancode de teclado incorrecto");
     println!("  [OK] Teclado PS/2: inyeccion de scancode y lectura guest por 0x64/0x60");
 
-    // RatÃ³n: habilitar reporting via 0xD4/0xF4, consumir ACK, luego inyectar evento y leer paquete.
+    // Ratón: habilitar reporting via 0xD4/0xF4, consumir ACK, luego inyectar evento y leer paquete.
     let mut vm2 = VirtualMachine::new(VmConfig {
         name: "InputMouseTestVM".to_string(),
         vcpu_count: 1,
@@ -1078,7 +1078,7 @@ fn run_test_input() -> Result<(), Box<dyn std::error::Error>> {
     vm2.memory.read_bytes(GuestAddress::new(0x0200), &mut ack)?;
     assert_eq!(ack[0], 0xFA, "PS/2 mouse: se esperaba ACK 0xFA a F4, got 0x{:02X}", ack[0]);
 
-    vm2.inject_ps2_mouse_event(5, 3, 0x01, 0); // dx, dy (pantalla), botÃ³n izquierdo
+    vm2.inject_ps2_mouse_event(5, 3, 0x01, 0); // dx, dy (pantalla), botón izquierdo
     let read_packet = [
         0xBF, 0x01, 0x02, 0x00, 0x00, // mov edi, 0x0201
         0xB9, 0x03, 0x00, 0x00, 0x00, // mov ecx, 3
@@ -1097,11 +1097,11 @@ fn run_test_input() -> Result<(), Box<dyn std::error::Error>> {
     let mut pkt = [0u8; 3];
     vm2.memory.read_bytes(GuestAddress::new(0x0201), &mut pkt)?;
     assert_ne!(pkt[0] & 0x08, 0, "PS/2 mouse: bit always-1 ausente en byte de estado del paquete");
-    assert_ne!(pkt[0] & 0x01, 0, "PS/2 mouse: botÃ³n izquierdo no reflejado en paquete");
+    assert_ne!(pkt[0] & 0x01, 0, "PS/2 mouse: botón izquierdo no reflejado en paquete");
     assert_eq!(pkt[1], 0x05u8, "PS/2 mouse: delta X incorrecto en paquete");
     // dy pantalla +3 => PS/2 Y hacia arriba => -3 (0xFD en i8)
     assert_eq!(pkt[2], 0xFDu8, "PS/2 mouse: delta Y (invertido) incorrecto en paquete");
-    println!("  [OK] RatÃ³n PS/2: comando D4/F4, ACK y paquete de movimiento/botones por 0x60");
+    println!("  [OK] Ratón PS/2: comando D4/F4, ACK y paquete de movimiento/botones por 0x60");
 
     // IRQ1/IRQ12 reflejadas al PIC por sondeo (tick_platform) cuando hay datos pendientes.
     // IRQ1: teclado pendiente
@@ -1155,7 +1155,7 @@ fn run_test_input() -> Result<(), Box<dyn std::error::Error>> {
     }
     assert!(got_irq1, "PIC: se esperaba IRQ1 (vector 0x21) por scancode de teclado pendiente");
 
-    // IRQ12: ratÃ³n pendiente (paquete tras habilitar streaming y drenar ACK)
+    // IRQ12: ratón pendiente (paquete tras habilitar streaming y drenar ACK)
     let mut vm4 = VirtualMachine::new(VmConfig {
         name: "InputIrq12TestVM".to_string(),
         vcpu_count: 1,
@@ -1219,7 +1219,7 @@ fn run_test_input() -> Result<(), Box<dyn std::error::Error>> {
             break;
         }
     }
-    assert!(got_irq12, "PIC: se esperaba IRQ12 (vector 0x2C) por paquete de ratÃ³n pendiente");
+    assert!(got_irq12, "PIC: se esperaba IRQ12 (vector 0x2C) por paquete de ratón pendiente");
     println!("  [OK] IRQ1/IRQ12 reflejadas al PIC (sondeo tick_platform) y vectores 0x21/0x2C");
 
     println!("--------------------------------------------------");
@@ -1586,7 +1586,7 @@ fn run_test_platform() -> Result<(), Box<dyn std::error::Error>> {
     println!("   Prueba de Plataforma Virtual (Hito M7)       ");
     println!("==================================================");
 
-    // PIC 8259: inicializaciÃ³n, IMR y reconocimiento de IRQ con EOI
+    // PIC 8259: inicialización, IMR y reconocimiento de IRQ con EOI
     let mut pic = capsule_devices::Pic8259::new();
     pic.write_io(0x20, 0x11, 1);
     pic.write_io(0xA0, 0x11, 1);
@@ -1609,7 +1609,7 @@ fn run_test_platform() -> Result<(), Box<dyn std::error::Error>> {
     let irq14_vec = pic
         .get_interrupt()
         .ok_or("PIC: no se obtuvo vector para IRQ14")?;
-    assert_eq!(irq14_vec, 0x2E, "IRQ14 debe vectorizarse en 0x2E vÃ­a cascada");
+    assert_eq!(irq14_vec, 0x2E, "IRQ14 debe vectorizarse en 0x2E vía cascada");
     pic.write_io(0xA0, 0x20, 1); // EOI esclavo
     pic.write_io(0x20, 0x20, 1); // EOI maestro (IRQ2 cascada)
     println!("  [OK] PIC 8259: init, IMR, IRQ0/IRQ14, cascada y EOI");
@@ -1626,7 +1626,7 @@ fn run_test_platform() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     assert!(pulses >= 1, "PIT: no se observaron pulsos IRQ0 en canal 0");
-    println!("  [OK] PIT 8254: programaciÃ³n de canal 0 y pulsos IRQ0");
+    println!("  [OK] PIT 8254: programación de canal 0 y pulsos IRQ0");
 
     // RTC/CMOS: hora legible y CMOS RAM conservada
     let mut rtc = capsule_devices::RtcCmos::new();
@@ -1646,27 +1646,27 @@ fn run_test_platform() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(
         rtc.read_io(0x71, 1) & 0xFF,
         0x5A,
-        "RTC/CMOS: registro 0x10 no conservÃ³ valor"
+        "RTC/CMOS: registro 0x10 no conservó valor"
     );
     println!("  [OK] RTC/CMOS: lectura de hora y RAM CMOS preservada");
 
-    // PCI config mechanism #1 (0xCF8/0xCFC), bus vacÃ­o
+    // PCI config mechanism #1 (0xCF8/0xCFC), bus vacío
     let mut pci = capsule_devices::PciBus::new();
     pci.write_io(0xCF8, 0x8000_0000, 4);
     assert_eq!(
         pci.read_io(0xCF8, 4),
         0x8000_0000,
-        "PCI: 0xCF8 debe conservar direcciÃ³n"
+        "PCI: 0xCF8 debe conservar dirección"
     );
     assert_eq!(
         pci.read_io(0xCFC, 2),
         0xFFFF,
-        "PCI: Vendor ID debe ser 0xFFFF en bus vacÃ­o"
+        "PCI: Vendor ID debe ser 0xFFFF en bus vacío"
     );
     assert_eq!(
         pci.read_io(0xCFC, 4),
         0xFFFF_FFFF,
-        "PCI: bus vacÃ­o debe devolver 0xFFFF_FFFF"
+        "PCI: bus vacío debe devolver 0xFFFF_FFFF"
     );
     pci.write_io(0xCF8, 0x0000_0000, 4);
     assert_eq!(
@@ -1674,9 +1674,9 @@ fn run_test_platform() -> Result<(), Box<dyn std::error::Error>> {
         0xFF,
         "PCI: lecturas con config deshabilitada deben devolver 0xFF"
     );
-    println!("  [OK] PCI (CF8/CFC): direccionamiento y enumeraciÃ³n bÃ¡sica (bus vacÃ­o)");
+    println!("  [OK] PCI (CF8/CFC): direccionamiento y enumeración básica (bus vacío)");
 
-    // IntegraciÃ³n VM: los puertos de plataforma deben ser manejados por dispositivos registrados
+    // Integración VM: los puertos de plataforma deben ser manejados por dispositivos registrados
     let mut vm = VirtualMachine::new(VmConfig {
         name: "PlatformTestVM".to_string(),
         vcpu_count: 1,
@@ -1711,7 +1711,7 @@ fn run_test_platform() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("--------------------------------------------------");
     println!("  Plataforma virtual M7 (PIC/PIT/RTC/PCI): Ã‰XITO");
-    println!("  Nota: sin inyecciÃ³n de interrupciones en CPU aÃºn (requiere IDT/CLI/STI/IRET).");
+    println!("  Nota: sin inyección de interrupciones en CPU aún (requiere IDT/CLI/STI/IRET).");
     println!("==================================================");
     Ok(())
 }
@@ -2183,7 +2183,7 @@ fn run_test_boot_disk(image_path: Option<&str>) -> Result<(), Box<dyn std::error
     let _ = fs::remove_file(&path);
 
     println!("  [OK] Sector de arranque cargado en 0x7C00 (RIP inicial correcto)");
-    println!("  [OK] Boot code ejecutÃ³ lectura ATA PIO multi-sector (LBA1-2 -> 0x1000)");
+    println!("  [OK] Boot code ejecutó lectura ATA PIO multi-sector (LBA1-2 -> 0x1000)");
     println!("--------------------------------------------------");
     println!("  Arranque desde disco: EXITO");
     println!("  Flujo: LBA0 -> 0x7C00, boot sector carga 2 sectores via IDE PIO");
@@ -2456,7 +2456,7 @@ unsafe fn gui_disable_mouse_capture(state: &mut GuiState) {
 
 fn vk_to_ps2_set1_scancode(vk: usize, extended: bool) -> Option<&'static [u8]> {
     let vk = vk as u16;
-    // Mapeo bÃ¡sico VK -> PS/2 Set 1 (make). Extendidas segÃºn lParam bit 24.
+    // Mapeo básico VK -> PS/2 Set 1 (make). Extendidas según lParam bit 24.
     Some(match vk {
         0x1B => &[0x01], // Esc
         0x31 => &[0x02],

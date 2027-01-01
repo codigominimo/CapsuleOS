@@ -29,7 +29,12 @@ pub struct Registers {
     pub r15: u64,
     pub rip: u64,
     pub rflags: u64,
-    pub cs: u16, pub ds: u16, pub es: u16, pub ss: u16, pub fs: u16, pub gs: u16,
+    pub cs: u16,
+    pub ds: u16,
+    pub es: u16,
+    pub ss: u16,
+    pub fs: u16,
+    pub gs: u16,
     pub cs_base: u64,
     pub idtr: Idtr,
     pub gdtr: Idtr,
@@ -48,7 +53,12 @@ impl Registers {
     pub fn new() -> Self {
         Self {
             rflags: FLAG_RESERVED,
-            cs: 0, ds: 0, es: 0, ss: 0, fs: 0, gs: 0,
+            cs: 0,
+            ds: 0,
+            es: 0,
+            ss: 0,
+            fs: 0,
+            gs: 0,
             cs_base: 0,
             idtr: Idtr::default(),
             gdtr: Idtr::default(),
@@ -121,20 +131,36 @@ impl Registers {
         self.set_reg64(idx, val as u64);
     }
 
-    pub fn get_reg16(&self, idx: u8) -> u16 { (self.get_reg64(idx) & 0xFFFF) as u16 }
+    pub fn get_reg16(&self, idx: u8) -> u16 {
+        (self.get_reg64(idx) & 0xFFFF) as u16
+    }
     pub fn set_reg16(&mut self, idx: u8, val: u16) {
         let cur = self.get_reg64(idx);
         self.set_reg64(idx, (cur & !0xFFFF) | (val as u64));
     }
 
-
-
-    pub fn cr0_pg(&self) -> bool { (self.cr0 & (1 << 31)) != 0 }
-    pub fn cr0_pe(&self) -> bool { (self.cr0 & 1) != 0 }
-    pub fn efer_lme(&self) -> bool { (self.efer & (1 << 8)) != 0 }
-    pub fn efer_lma(&self) -> bool { (self.efer & (1 << 10)) != 0 }
-    pub fn long_mode_active(&self) -> bool { self.cr0_pg() && self.efer_lme() }
-    pub fn ss_base(&self) -> u64 { if self.real_mode { (self.ss as u64) << 4 } else { 0 } }
+    pub fn cr0_pg(&self) -> bool {
+        (self.cr0 & (1 << 31)) != 0
+    }
+    pub fn cr0_pe(&self) -> bool {
+        (self.cr0 & 1) != 0
+    }
+    pub fn efer_lme(&self) -> bool {
+        (self.efer & (1 << 8)) != 0
+    }
+    pub fn efer_lma(&self) -> bool {
+        (self.efer & (1 << 10)) != 0
+    }
+    pub fn long_mode_active(&self) -> bool {
+        self.cr0_pg() && self.efer_lme()
+    }
+    pub fn ss_base(&self) -> u64 {
+        if self.real_mode {
+            (self.ss as u64) << 4
+        } else {
+            0
+        }
+    }
     /// Retorna el valor de 8 bits de un registro.
     pub fn get_reg8(&self, idx: u8, has_rex: bool) -> u8 {
         if !has_rex && (4..=7).contains(&idx) {

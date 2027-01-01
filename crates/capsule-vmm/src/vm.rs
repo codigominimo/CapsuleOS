@@ -326,9 +326,11 @@ impl VirtualMachine {
         let entry = self.map_bios_rom(bios)?;
  
         let mut regs = Registers::new();
-        if entry == 0xF_FFF0 { regs.cs = 0xF000; regs.cs_base = 0x000F_0000; regs.rip = 0xFFF0; regs.real_mode = true; } else { regs.cs = 0; regs.cs_base = 0; regs.rip = entry; regs.real_mode = false; }
+        // El stub integrado es código plano de 32 bits: se entra directamente en él (0xF0100).
+        // Una BIOS externa arranca en modo real desde el vector de reset.
+        if bios_image.is_none() { regs.rip = 0x000F_0100; } else if entry == 0xF_FFF0 { regs.cs = 0xF000; regs.cs_base = 0x000F_0000; regs.rip = 0xFFF0; regs.real_mode = true; } else { regs.cs = 0; regs.cs_base = 0; regs.rip = entry; regs.real_mode = false; }
         regs.rsp = 0x0007_FFF0;
-        regs.rdx = 0x80; // DL = primer disco duro (convenciÃ³n BIOS)
+        regs.rdx = 0x80; // DL = primer disco duro (convención BIOS)
         regs.rflags = 0x2;
         self.set_regs(&regs);
         Ok(())
@@ -751,97 +753,96 @@ impl VirtualMachine {
 
     /// Para WHPX: ejecuta hasta una salida significativa o maneja un IO y retorna None (continuar).
     fn run_whpx_until_exit_or_continue(&mut self) -> Result<Option<VcpuExit>, VmmError> {
-        loop {
-            // Best-effort PIC->WHPX interrupt injection. Consume vector only on success.
-            if self.pic_has_pending() {
-                let can_inject = match &self.exec { ExecutionBackend::Whpx(p) => p.request_interrupt_supported(), _ => false };
-                if can_inject {
-                    if let Some(vec) = self.take_pic_interrupt_vector() {
-                        let res = match &mut self.exec {
-                            ExecutionBackend::Whpx(p) => p.request_interrupt(vec),
-                            _ => Ok(false),
-                        };
-                        match res {
-                            Ok(true) => {}
-                            Ok(false) => { self.requeue_pic_interrupt(vec); }
-                            Err(_) => {
-                                // Injection failed (e.g. IF=0 / window closed). Requeue and request window retry.
-                                self.requeue_pic_interrupt(vec);
-                                if let ExecutionBackend::Whpx(p) = &mut self.exec { p.request_interrupt_window(); }
-                            }
+        // Best-effort PIC->WHPX interrupt injection. Consume vector only on success.
+        if self.pic_has_pending() {
+            let can_inject = match &self.exec { ExecutionBackend::Whpx(p) => p.request_interrupt_supported(), _ => false };
+            if can_inject {
+                if let Some(vec) = self.take_pic_interrupt_vector() {
+                    let res = match &mut self.exec {
+                        ExecutionBackend::Whpx(p) => p.request_interrupt(vec),
+                        _ => Ok(false),
+                    };
+                    match res {
+                        Ok(true) => {}
+                        Ok(false) => { self.requeue_pic_interrupt(vec); }
+                        Err(_) => {
+                            // Injection failed (e.g. IF=0 / window closed). Requeue and request window retry.
+                            self.requeue_pic_interrupt(vec);
+                            if let ExecutionBackend::Whpx(p) = &mut self.exec { p.request_interrupt_window(); }
                         }
                     }
                 }
-            }
-            let mut whpx_exit = match &mut self.exec {
-                ExecutionBackend::Whpx(p) => p.run().map_err(|e| VmmError::VcpuError(e.to_string()))?,
-                _ => return Err(VmmError::Unsupported),
-            };
-            // Fallback: si no se pudo obtener longitud de instrucción IO desde contexto de salida, decodificar desde memoria guest.
-            if let WhpxRunExit::IoPort { ref mut instruction_len, .. } = whpx_exit {
-                if *instruction_len == 0 {
-                    if let Ok(r) = match &mut self.exec { ExecutionBackend::Whpx(p) => p.get_regs(), _ => unreachable!() } {
-                        *instruction_len = self.decode_io_instruction_len(r.rip);
-                    }
-                }
-            }
-            match whpx_exit {
-                WhpxRunExit::Halted => { self.status = VmStatus::Halted; return Ok(Some(VcpuExit::Halt)); }
-                WhpxRunExit::Canceled | WhpxRunExit::Interrupted => { self.tick_platform(); return Ok(None); }
-                WhpxRunExit::IoPort { port, access_size, is_write, rax, instruction_len } => {
-                    if is_write {
-                        let data = (rax & mask_for_size(access_size)) as u32;
-                        let handled = self.dispatch_io_out(port, data, access_size);
-                        // advance RIP and tick
-                        if instruction_len > 0 {
-                            if let ExecutionBackend::Whpx(p) = &mut self.exec { let _ = p.advance_rip(instruction_len as u64); }
-                        } else {
-                            // Si no se pudo decodificar longitud, no avanzar RIP causaría bucle infinito.
-                            // Intentar continuar sin avance solo no es seguro; reportar si no se puede avanzar.
-                        }
-                        self.tick_platform();
-                        if handled {
-                            if instruction_len == 0 {
-                                self.status = VmStatus::Error;
-                                return Err(VmmError::VcpuError("WHPX IO OUT manejado pero longitud de instruccion desconocida; no se puede continuar".into()));
-                            }
-                            return Ok(None);
-                        } else {
-                            return Ok(Some(VcpuExit::IoOut { port, data, size: access_size }));
-                        }
-                    } else {
-                        let handled = self.io_in_handled(port);
-                        let val = if handled { self.dispatch_io_in(port, access_size) } else { 0xFFFF_FFFFu32 };
-                        if let ExecutionBackend::Whpx(p) = &mut self.exec {
-                            if handled {
-                                let mut rr = whpx_to_regs(p.get_regs().map_err(|e| VmmError::VcpuError(e.to_string()))?);
-                                write_io_result_to_regs(&mut rr, access_size, val);
-                                if instruction_len > 0 {
-                                    rr.rip = rr.rip.wrapping_add(instruction_len as u64);
-                                }
-                                p.set_regs(&regs_to_whpx(&rr)).map_err(|e| VmmError::VcpuError(e.to_string()))?;
-                            } else if instruction_len > 0 {
-                                let _ = p.advance_rip(instruction_len as u64);
-                            }
-                        }
-                        self.tick_platform();
-                        if handled { return Ok(None); } else { return Ok(Some(VcpuExit::IoIn { port, size: access_size })); }
-                    }
-                }
-                WhpxRunExit::MemoryAccess { gpa } => {
-                    match self.try_emulate_whpx_mmio(gpa) {
-                        Ok(true) => { self.tick_platform(); return Ok(None); }
-                        Ok(false) => {
-                            self.status = VmStatus::Error;
-                            return Err(VmmError::MemoryMappingFailed(format!("WHPX MMIO en GPA 0x{gpa:X}: instrucción no emulable/sin handler MMIO")));
-                        }
-                        Err(e) => { self.status = VmStatus::Error; return Err(VmmError::MemoryMappingFailed(format!("WHPX MMIO en GPA 0x{gpa:X}: {e}"))); }
-                    }
-                }
-                WhpxRunExit::Unsupported(s) => { self.status = VmStatus::Error; return Err(VmmError::VcpuError(format!("Salida WHPX no soportada: {s}"))); }
-                WhpxRunExit::Failed(s) => { self.status = VmStatus::Error; return Err(VmmError::VcpuError(format!("Fallo WHPX: {s}"))); }
             }
         }
+        let mut whpx_exit = match &mut self.exec {
+            ExecutionBackend::Whpx(p) => p.run().map_err(|e| VmmError::VcpuError(e.to_string()))?,
+            _ => return Err(VmmError::Unsupported),
+        };
+        // Fallback: si no se pudo obtener longitud de instrucción IO desde contexto de salida, decodificar desde memoria guest.
+        if let WhpxRunExit::IoPort { ref mut instruction_len, .. } = whpx_exit {
+            if *instruction_len == 0 {
+                if let Ok(r) = match &mut self.exec { ExecutionBackend::Whpx(p) => p.get_regs(), _ => unreachable!() } {
+                    *instruction_len = self.decode_io_instruction_len(r.rip);
+                }
+            }
+        }
+        match whpx_exit {
+            WhpxRunExit::Halted => { self.status = VmStatus::Halted; return Ok(Some(VcpuExit::Halt)); }
+            WhpxRunExit::Canceled | WhpxRunExit::Interrupted => { self.tick_platform(); return Ok(None); }
+            WhpxRunExit::IoPort { port, access_size, is_write, rax, instruction_len } => {
+                if is_write {
+                    let data = (rax & mask_for_size(access_size)) as u32;
+                    let handled = self.dispatch_io_out(port, data, access_size);
+                    // advance RIP and tick
+                    if instruction_len > 0 {
+                        if let ExecutionBackend::Whpx(p) = &mut self.exec { let _ = p.advance_rip(instruction_len as u64); }
+                    } else {
+                        // Si no se pudo decodificar longitud, no avanzar RIP causaría bucle infinito.
+                        // Intentar continuar sin avance solo no es seguro; reportar si no se puede avanzar.
+                    }
+                    self.tick_platform();
+                    if handled {
+                        if instruction_len == 0 {
+                            self.status = VmStatus::Error;
+                            return Err(VmmError::VcpuError("WHPX IO OUT manejado pero longitud de instruccion desconocida; no se puede continuar".into()));
+                        }
+                        return Ok(None);
+                    } else {
+                        return Ok(Some(VcpuExit::IoOut { port, data, size: access_size }));
+                    }
+                } else {
+                    let handled = self.io_in_handled(port);
+                    let val = if handled { self.dispatch_io_in(port, access_size) } else { 0xFFFF_FFFFu32 };
+                    if let ExecutionBackend::Whpx(p) = &mut self.exec {
+                        if handled {
+                            let mut rr = whpx_to_regs(p.get_regs().map_err(|e| VmmError::VcpuError(e.to_string()))?);
+                            write_io_result_to_regs(&mut rr, access_size, val);
+                            if instruction_len > 0 {
+                                rr.rip = rr.rip.wrapping_add(instruction_len as u64);
+                            }
+                            p.set_regs(&regs_to_whpx(&rr)).map_err(|e| VmmError::VcpuError(e.to_string()))?;
+                        } else if instruction_len > 0 {
+                            let _ = p.advance_rip(instruction_len as u64);
+                        }
+                    }
+                    self.tick_platform();
+                    if handled { return Ok(None); } else { return Ok(Some(VcpuExit::IoIn { port, size: access_size })); }
+                }
+            }
+            WhpxRunExit::MemoryAccess { gpa } => {
+                match self.try_emulate_whpx_mmio(gpa) {
+                    Ok(true) => { self.tick_platform(); return Ok(None); }
+                    Ok(false) => {
+                        self.status = VmStatus::Error;
+                        return Err(VmmError::MemoryMappingFailed(format!("WHPX MMIO en GPA 0x{gpa:X}: instrucción no emulable/sin handler MMIO")));
+                    }
+                    Err(e) => { self.status = VmStatus::Error; return Err(VmmError::MemoryMappingFailed(format!("WHPX MMIO en GPA 0x{gpa:X}: {e}"))); }
+                }
+            }
+            WhpxRunExit::Unsupported(s) => { self.status = VmStatus::Error; return Err(VmmError::VcpuError(format!("Salida WHPX no soportada: {s}"))); }
+            WhpxRunExit::Failed(s) => { self.status = VmStatus::Error; return Err(VmmError::VcpuError(format!("Fallo WHPX: {s}"))); }
+        }
+
     }
 
     /// Avanza la VM hasta max_steps instrucciones/eventos o hasta una salida.
