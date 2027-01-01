@@ -4,6 +4,28 @@ Este documento detalla el plan de desarrollo paso a paso para el proyecto Capsul
 
 ---
 
+## Plan actual
+
+Prioridad: **arrancar un Linux real con WHPX** y dejar SeaBIOS para después. Con WHPX el procesador real ejecuta las instrucciones, así que no hace falta terminar la CPU emulada para ver un sistema funcionando. Al principio solo funcionará en equipos con Windows Hypervisor Platform activado.
+
+| Fase | Qué se hace | Terminada cuando |
+|---|---|---|
+| **0. Ordenar la base** | Arreglar `cargo clippy`, añadir pruebas automáticas en GitHub, dividir `capsule-cpu/src/lib.rs` y corregir las contradicciones de la documentación | Pruebas y clippy pasan en cada push |
+| **1. Modo de 64 bits en WHPX** | Preparar el estado inicial (paginación, modo largo) y la carga del kernel | Un kernel real imprime sus primeras líneas por el puerto serie |
+| **2. Linux hasta la consola** | Interrupciones, temporizadores, APIC y MMIO | Se llega a una shell de BusyBox y se puede escribir en ella |
+| **3. Alpine con disco** | Disco `virtio-blk` con copy-on-write | Alpine arranca y los cambios siguen ahí al reiniciar |
+| **4. La primera cápsula** | Arrancar desde los datos incluidos en el `.exe` | Doble clic en `Alpine.exe` abre Alpine; se publica la versión 0.1 |
+| **5. Usable a diario** | Red con TCP y mejor vídeo y teclado | Se pueden instalar paquetes desde Alpine |
+| **6. Ampliar** | BIOS/UEFI, más sistemas y completar el emulador (`PUSH`/`POP` en 64 bits, `INC`/`DEC`, interrupciones en modo real) | Cada sistema se marca como soportado solo con una prueba que lo arranque |
+
+---
+
+## Historial de hitos
+
+Los hitos M0-M21 recogen el trabajo hecho antes de este plan. Varios se cerraron con alcance limitado: "Completado" no significa que arranque un sistema operativo real. M12 (SeaBIOS) queda en pausa hasta la fase 6.
+
+---
+
 ## Resumen de Hitos
 
 | Hito | Nombre | Objetivo Principal | Estado |
@@ -20,7 +42,7 @@ Este documento detalla el plan de desarrollo paso a paso para el proyecto Capsul
 | **M9** | **Framebuffer & Window Blit**| Adaptador gráfico VGA/Bochs VBE (puertos DISPI) con LFB en RAM guest, renderizado en tiempo real en ventana Win32 (DIB/StretchDIBits) y validación `test-framebuffer` | **Completado** |
 | **M10**| **GUI Input & PS/2** | Controlador PS/2 i8042 (0x60/0x64) con teclado/ratón, IRQ1/IRQ12 reflejadas al PIC por sondeo, inyección de eventos Win32 desde GUI y validación `test-input` | **Completado** |
 | **M11**| **WHPX Hardware Virtualization**| Backend de aceleración por hardware con Windows Hypervisor Platform (WHPX), mapeo GPA y VM-exits de E/S hacia dispositivos emulados, con fallback a software | **Completado** |
-| **M12**| **Firmware BIOS & UEFI** | M12.1 BIOS ROM/stub + boot disco (software); M12.2 ISO/ATAPI/El Torito mínimo; M12.3 OVMF/UEFI condicionado a viabilidad | Completado (scope acotado/condicionado) |
+| **M12**| **Firmware BIOS & UEFI** | M12.1 BIOS ROM/stub + boot disco (software); M12.2 ISO/ATAPI/El Torito mínimo; M12.3 OVMF/UEFI condicionado a viabilidad | En pausa (scope acotado/condicionado) |
 | **M13**| **Ubuntu Minimal / Server** | Slice condicionado: validación de ruta Linux direct boot (kernel/initrd/cmdline) sintética y CLI best-effort para imágenes externas; Ubuntu Server real no declarado soportado | Completado (condicionado/bloqueado) |
 | **M14**| **Ubuntu Desktop (GUI)** | Slice condicionado: validación determinista de plumbing GUI (VBE framebuffer + PS/2 input + Linux direct boot); Ubuntu Desktop/X11/Wayland real no soportado | Completado (condicionado/bloqueado) |
 | **M15**| **Capsule Bundle Format** | Formato binario (magic/version/compression/manifest/payload), v2 con deflate+CRC32, writer/reader/validación y CLI `test-bundle`; firma/cifrado/streaming pendientes | Completado (scope acotado) |
@@ -76,7 +98,7 @@ Este documento detalla el plan de desarrollo paso a paso para el proyecto Capsul
 - Validación: `cargo test --workspace`, regresión CLI (`test-guest`, `test-boot`, `test-serial`, `test-storage`, `test-disk`, `test-cow`, `test-platform`, `test-network`, `test-framebuffer`, `test-input`, `test-boot-disk`) y `test-whpx` (ejecución WHPX o SKIP según host).
 - Limitaciones: sin MMIO dispatch, sin inyección/entrega arquitectural de interrupciones en CPU (IDT/CLI/STI/IRET/APIC), sin long mode/boot de kernel/firmware real en WHPX (contexto inicial mínimo), decodificación de VM-exit basada en offsets/heurísticas para IO (con fallback por bytes de instrucción) y dependencia de la característica "Windows Hypervisor Platform" habilitada.
 
-### Hito M12 (en progreso)
+### Hito M12 (en pausa)
 #### M12.1 - Firmware BIOS ROM / boot desde disco en software (completado, scope acotado)
 - `capsule-memory` soporta mapeo ROM (`map_rom`) y regiones ROM de solo lectura; escrituras a ROM se ignoran.
 - `capsule-vmm` expone `map_bios_rom` y `boot_firmware_from_primary_master_disk` (disco IDE primario, BIOS externa opcional o stub integrado, reset minimo RIP/RSP/RFLAGS/DL=0x80).

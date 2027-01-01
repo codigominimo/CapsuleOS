@@ -11,4 +11,5 @@ goals:
   - Compartir entornos ya preparados para clase, pruebas o demostraciones
   - Probar cosas en un entorno aislado conservando intacto el disco original
 roadmap:
-  current: "Hito M12: firmware BIOS y UEFI, con avances en la compatibilidad con SeaBIOS"
+  current: "Fase 0: ordenar la base (pruebas automáticas, clippy, código y documentación)"
+  next: "Fase 1: arrancar un kernel Linux real con WHPX en modo de 64 bits"
