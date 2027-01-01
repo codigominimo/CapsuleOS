@@ -122,6 +122,12 @@ Con los archivos del paso anterior:
 
 Al abrir `Alpine.exe` arranca Alpine en su consola. Lo que guardes queda en `Alpine.exe.data`, junto al ejecutable. Con la **Plataforma del hipervisor de Windows** activada arranca en segundos. Sin ella, la cápsula usa sola la CPU emulada de CapsuleOS: funciona igual, pero tarda unos 2 minutos en arrancar y los decimales de doble precisión extendida (`long double`) pierden precisión. Para probar ese modo en un equipo que sí tiene WHPX, define la variable de entorno `CAPSULE_BACKEND=software`. Si repartes la cápsula, ten en cuenta las licencias de lo que lleva dentro (el kernel de Linux es GPL).
 
+Para generar el `capsule.exe` que se publica, con el tamaño mínimo:
+
+```powershell
+.\scripts\build-release.ps1
+```
+
 ## Cómo está organizado
 
 | Carpeta en `crates/` | Contenido |

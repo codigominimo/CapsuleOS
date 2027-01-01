@@ -29,3 +29,12 @@ windows-sys = { version = "0.61.2" }
 lto = "fat"
 codegen-units = 1
 strip = true
+
+# Para publicar: el .exe mas pequeno posible. La CPU emulada se optimiza por velocidad.
+[profile.dist]
+inherits = "release"
+opt-level = "z"
+panic = "abort"
+
+[profile.dist.package.capsule-cpu]
+opt-level = 3
