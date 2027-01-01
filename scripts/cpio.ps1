@@ -24,12 +24,18 @@ function Get-UnixScript([string]$Text) {
 }
 
 # Termina el archivo y lo escribe, opcionalmente a continuacion de otro initramfs.
-function Save-Cpio([string]$Output, [byte[]]$Prefix = @()) {
+function Save-Cpio([string]$Output, [byte[]]$Prefix = @(), [switch]$Compress) {
     Add-CpioEntry "TRAILER!!!" 0
     $file = New-Object IO.MemoryStream
     $file.Write($Prefix, 0, $Prefix.Length)
     while ($file.Length % 4) { $file.WriteByte(0) }
-    $script:CpioStream.WriteTo($file)
+    if ($Compress) {
+        $gzip = New-Object IO.Compression.GZipStream($file, [IO.Compression.CompressionLevel]::Optimal, $true)
+        $script:CpioStream.WriteTo($gzip)
+        $gzip.Dispose()
+    } else {
+        $script:CpioStream.WriteTo($file)
+    }
     $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
     [IO.File]::WriteAllBytes($path, $file.ToArray())
     "$path ($($file.Length) bytes)"

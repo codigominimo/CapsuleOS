@@ -97,8 +97,10 @@ Necesitas un kernel Linux de 64 bits y un BusyBox estático (no vienen incluidos
 Descarga de [Alpine](https://alpinelinux.org/downloads/) los archivos `vmlinuz-virt`, `initramfs-virt` y `modloop-virt` (carpeta `netboot`) y el `alpine-minirootfs`, además de un BusyBox estático. Crea el initramfs y un disco vacío:
 
 ```powershell
-.\scripts\make-alpine-initramfs.ps1 -Initramfs initramfs-virt -Modloop modloop-virt -RootFs alpine-minirootfs.tar.gz -BusyBox busybox
+.\scripts\make-alpine-initramfs.ps1 -Kernel vmlinuz-virt -Initramfs initramfs-virt -Modloop modloop-virt -RootFs alpine-minirootfs.tar.gz -BusyBox busybox
 ```
+
+Antes hay que compilar CapsuleOS: el script arranca una máquina virtual un momento para extraer los módulos del kernel.
 
 ```powershell
 fsutil file createnew alpine.img 268435456
