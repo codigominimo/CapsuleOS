@@ -127,3 +127,71 @@ fn nat_replies_to_icmp_echo_to_dns_virtual_ip() {
     assert_eq!(reply[34], 0, "ICMP echo reply type");
     assert_eq!(&reply[26..30], &[10, 0, 2, 3], "src ip should be dns virtual ip");
 }
+
+/// Segmento TCP del guest (10.0.2.15:40000) dentro de una trama Ethernet.
+fn make_tcp(port: u16, seq: u32, ack: u32, flags: u8, data: &[u8]) -> Vec<u8> {
+    let mut frame = vec![0u8; 14 + 20 + 20];
+    frame[6..12].copy_from_slice(&[0x52, 0x54, 0, 0x12, 0x34, 0x56]);
+    frame[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
+    frame[14] = 0x45;
+    frame[16..18].copy_from_slice(&((40 + data.len()) as u16).to_be_bytes());
+    frame[23] = 6;
+    frame[26..30].copy_from_slice(&[10, 0, 2, 15]);
+    frame[30..34].copy_from_slice(&[127, 0, 0, 1]);
+    frame[34..36].copy_from_slice(&40000u16.to_be_bytes());
+    frame[36..38].copy_from_slice(&port.to_be_bytes());
+    frame[38..42].copy_from_slice(&seq.to_be_bytes());
+    frame[42..46].copy_from_slice(&ack.to_be_bytes());
+    frame[46] = 5 << 4;
+    frame[47] = flags;
+    frame[48..50].copy_from_slice(&0xFFFFu16.to_be_bytes());
+    frame.extend_from_slice(data);
+    frame
+}
+
+fn wait_frame(nat: &mut UserModeNat) -> Vec<u8> {
+    for _ in 0..500 {
+        if let Some(f) = nat.poll_rx_frame() {
+            return f;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("sin respuesta del NAT");
+}
+
+#[test]
+fn nat_proxies_a_tcp_connection() {
+    use std::io::{Read, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let handle = std::thread::spawn(move || {
+        let (mut s, _) = server.accept().unwrap();
+        let mut got = [0u8; 4];
+        s.read_exact(&mut got).unwrap();
+        s.write_all(b"pong").unwrap();
+        got
+    });
+    let mut nat = UserModeNat::default();
+    nat.allow_loopback();
+
+    nat.push_tx_frame(&make_tcp(port, 100, 0, 0x02, &[])).unwrap();
+    let synack = wait_frame(&mut nat);
+    assert_eq!(synack[47], 0x12, "SYN+ACK");
+    let server_seq = u32::from_be_bytes(synack[38..42].try_into().unwrap()).wrapping_add(1);
+
+    nat.push_tx_frame(&make_tcp(port, 101, server_seq, 0x18, b"ping")).unwrap();
+    let ack = wait_frame(&mut nat);
+    assert_eq!(u32::from_be_bytes(ack[42..46].try_into().unwrap()), 105);
+    let data = wait_frame(&mut nat);
+    assert_eq!(&data[54..58], b"pong");
+    assert_eq!(handle.join().unwrap(), *b"ping");
+    let fin = wait_frame(&mut nat);
+    assert_eq!(fin[47] & 0x01, 0x01, "FIN al cerrar el servidor");
+}
+
+#[test]
+fn nat_refuses_tcp_to_host_loopback_by_default() {
+    let mut nat = UserModeNat::default();
+    nat.push_tx_frame(&make_tcp(80, 1, 0, 0x02, &[])).unwrap();
+    assert_eq!(wait_frame(&mut nat)[47] & 0x04, 0x04, "RST");
+}

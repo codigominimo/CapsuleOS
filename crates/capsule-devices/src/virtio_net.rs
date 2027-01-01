@@ -298,21 +298,23 @@ impl VirtioNetPci {
     }
 
     pub fn poll(&mut self, mem: &mut GuestMemory) {
-        // Avanzar backend NAT (recepción UDP, timers básicos)
-        if let Some(frame) = self.nat.poll_rx_frame() {
-            self.enqueue_rx_frame(mem, &frame);
-        }
         if !self.can_process() {
             return;
         }
         self.process_tx_queue(mem);
-        // Intentar entregar frames RX que hayan llegado tras procesar TX
-        let mut spins = 0;
-        while let Some(frame) = self.nat.poll_rx_frame() {
+        // Solo se saca una trama del NAT si el guest tiene un buffer donde recibirla.
+        for _ in 0..64 {
+            if !self.rx_buffer_available(mem) {
+                break;
+            }
+            let Some(frame) = self.nat.poll_rx_frame() else { break };
             self.enqueue_rx_frame(mem, &frame);
-            spins += 1;
-            if spins > 32 { break; }
         }
+    }
+
+    fn rx_buffer_available(&self, mem: &GuestMemory) -> bool {
+        let q = &self.queues[0];
+        q.ready && q.pfn != 0 && read_u16_mem(mem, q.avail_addr() + 2).is_some_and(|i| i != q.last_avail_idx)
     }
 
     fn process_tx_queue(&mut self, mem: &mut GuestMemory) {

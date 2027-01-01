@@ -19,6 +19,8 @@ $bb mount -t sysfs sys /sys
 fail() { echo "capsule: $1"; exec $bb sh; }
 
 $bb modprobe virtio_blk
+$bb modprobe virtio_net
+$bb modprobe af_packet
 # ext4 no va en el kernel ni en el initramfs: se carga desde el modloop.
 $bb modprobe loop
 $bb modprobe squashfs
@@ -41,13 +43,14 @@ fi
 if [ ! -f /newroot/.capsule-installed ]; then
     echo "capsule: instalando Alpine en el disco..."
     $bb tar -xzf /rootfs.tar.gz -C /newroot || fail "no se pudo instalar"
-    $bb cp /capsule-init /newroot/sbin/capsule-init
     # Apagado que no pierde datos.
     echo 'poweroff() { sync; mount -o remount,ro /; /sbin/poweroff -f; }' > /newroot/etc/profile.d/capsule.sh
     : > /newroot/.capsule-installed
     $bb sync
 fi
 
+# Se copia en cada arranque para que los discos ya instalados reciban los cambios.
+$bb cp /capsule-init /newroot/sbin/capsule-init
 $bb umount /dev /proc /sys
 exec $bb switch_root /newroot /sbin/capsule-init
 '@
@@ -58,6 +61,11 @@ mount -t devtmpfs dev /dev
 mount -t proc proc /proc
 mount -t sysfs sys /sys
 hostname capsule
+if [ -e /sys/class/net/eth0 ]; then
+    ip link set lo up
+    ip link set eth0 up
+    udhcpc -i eth0 -q -n >/dev/null 2>&1 || echo "capsule: sin red"
+fi
 echo "Alpine $(cat /etc/alpine-release) en CapsuleOS. Escribe 'poweroff' para salir."
 while true; do
     setsid -c sh -l </dev/ttyS0 >/dev/ttyS0 2>&1

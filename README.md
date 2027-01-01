@@ -30,7 +30,7 @@ La idea: descargas `Alpine.exe`, haces doble clic y se abre una ventana con Alpi
 | Aceleración por hardware (WHPX) | Alpine Linux arranca desde un disco virtual, con consola por el puerto serie, y conserva los cambios |
 | Discos RAW y VHD, con cambios guardados aparte (copy-on-write) | Funciona en las pruebas |
 | Dispositivos virtuales (puerto serie, disco IDE, PCI, teclado, ratón) | Versiones básicas |
-| Red (virtio-net con NAT) | Básica: ARP, DHCP, ping a la puerta de enlace y UDP. Sin TCP |
+| Red (virtio-net con NAT) | DHCP, DNS, UDP y conexiones TCP salientes; `apk` instala paquetes en Alpine. Sin conexiones entrantes. Las consultas DNS se reenvían a 8.8.8.8 |
 | Vídeo | Framebuffer básico |
 | Firmware BIOS / UEFI | Solo un BIOS mínimo propio; SeaBIOS y OVMF no están soportados |
 | Crear un `.exe` que arranque Linux | Funciona con Alpine (`pack`), en Windows con la Plataforma del hipervisor activada |

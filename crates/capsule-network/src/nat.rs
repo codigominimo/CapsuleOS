@@ -1,5 +1,6 @@
-﻿use crate::NetworkError;
-use std::collections::VecDeque;
+use crate::tcp::{Segment, TcpNat};
+use crate::NetworkError;
+use std::collections::{HashMap, VecDeque};
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::time::{Duration, Instant};
 
@@ -8,7 +9,12 @@ const ETH_TYPE_IPV4: u16 = 0x0800;
 const ARP_OP_REQUEST: u16 = 1;
 const ARP_OP_REPLY: u16 = 2;
 const IP_PROTO_ICMP: u8 = 1;
+const IP_PROTO_TCP: u8 = 6;
 const IP_PROTO_UDP: u8 = 17;
+const MAX_UDP_FLOWS: usize = 64;
+const UDP_IDLE: Duration = Duration::from_secs(30);
+/// Tramas en espera a partir de las cuales TCP deja de leer del host.
+const RX_BACKLOG: usize = 64;
 const DHCP_SERVER_PORT: u16 = 67;
 const DHCP_CLIENT_PORT: u16 = 68;
 
@@ -27,18 +33,17 @@ pub struct UserModeNat {
     dns_ip: Ipv4Addr,
     dhcp_offered: bool,
     dhcp_acked: bool,
-    udp_socket: Option<UdpSocket>,
-    pending_udp: Option<PendingUdp>,
+    /// Un socket por flujo (puerto del guest, destino, puerto).
+    udp_flows: HashMap<(u16, Ipv4Addr, u16), UdpFlow>,
+    tcp: TcpNat,
+    allow_loopback: bool,
     rx_queue: VecDeque<Vec<u8>>,
-    last_poll: Instant,
 }
 
-#[derive(Debug, Clone)]
-struct PendingUdp {
-    guest_port: u16,
-    dst_ip: Ipv4Addr,
-    dst_port: u16,
-    started: Instant,
+#[derive(Debug)]
+struct UdpFlow {
+    socket: UdpSocket,
+    used: Instant,
 }
 
 impl Default for UserModeNat {
@@ -49,11 +54,6 @@ impl Default for UserModeNat {
 
 impl UserModeNat {
     pub fn new(guest_mac: [u8; 6]) -> Self {
-        let udp_socket = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0)).ok();
-        if let Some(s) = &udp_socket {
-            let _ = s.set_nonblocking(true);
-            let _ = s.set_read_timeout(Some(Duration::from_millis(1)));
-        }
         Self {
             guest_mac,
             gateway_mac: [0x52, 0x55, 0x0A, 0x00, 0x02, 0x02],
@@ -63,10 +63,10 @@ impl UserModeNat {
             dns_ip: Ipv4Addr::new(10, 0, 2, 3),
             dhcp_offered: false,
             dhcp_acked: false,
-            udp_socket,
-            pending_udp: None,
+            udp_flows: HashMap::new(),
+            tcp: TcpNat::default(),
+            allow_loopback: false,
             rx_queue: VecDeque::new(),
-            last_poll: Instant::now(),
         }
     }
 
@@ -89,45 +89,43 @@ impl UserModeNat {
     }
 
     pub fn poll_rx_frame(&mut self) -> Option<Vec<u8>> {
-        self.poll_udp_socket();
+        if self.rx_queue.is_empty() {
+            self.poll_udp();
+            let mut out = Vec::new();
+            self.tcp.pump(self.guest_ip, RX_BACKLOG, &mut out);
+            self.queue_tcp(out);
+        }
         self.rx_queue.pop_front()
     }
 
-    fn poll_udp_socket(&mut self) {
-        // Evitar trabajo excesivo en bucles ajustados
-        if self.last_poll.elapsed() < Duration::from_millis(1) {
-            // aún así intentar leer una vez si hay pending
-            if self.pending_udp.is_none() {
-                return;
-            }
+    /// Permite conexiones TCP a 127.0.0.0/8 (solo para pruebas: expone servicios del host).
+    pub fn allow_loopback(&mut self) {
+        self.allow_loopback = true;
+    }
+
+    fn queue_tcp(&mut self, segments: Vec<Segment>) {
+        for s in segments {
+            let frame = build_ipv4_frame(self.gateway_mac, self.guest_mac, s.src, self.guest_ip, IP_PROTO_TCP, &s.bytes);
+            self.rx_queue.push_back(frame);
         }
-        self.last_poll = Instant::now();
-        let Some(pending) = self.pending_udp.clone() else { return; };
-        let Some(sock) = &self.udp_socket else { return; };
+    }
+
+    fn poll_udp(&mut self) {
         let mut buf = [0u8; 2048];
-        match sock.recv_from(&mut buf) {
-            Ok((n, _from)) => {
-                let payload = &buf[..n];
-                let frame = build_udp_ipv4_frame(
-                    self.gateway_mac,
-                    self.guest_mac,
-                    pending.dst_ip,
-                    self.guest_ip,
-                    pending.dst_port,
-                    pending.guest_port,
-                    payload,
-                );
-                self.rx_queue.push_back(frame);
-                self.pending_udp = None;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => {
-                if pending.started.elapsed() > Duration::from_secs(2) {
-                    self.pending_udp = None;
+        let mut replies = Vec::new();
+        self.udp_flows.retain(|&(guest_port, dst_ip, dst_port), flow| {
+            while let Ok((n, _)) = flow.socket.recv_from(&mut buf) {
+                // Sin fragmentación IP: lo que no cabe en una trama se descarta.
+                if n <= 1472 {
+                    replies.push((guest_port, dst_ip, dst_port, buf[..n].to_vec()));
                 }
+                flow.used = Instant::now();
             }
-            Err(_) => {
-                self.pending_udp = None;
-            }
+            flow.used.elapsed() < UDP_IDLE
+        });
+        for (guest_port, src_ip, src_port, data) in replies {
+            let frame = build_udp_ipv4_frame(self.gateway_mac, self.guest_mac, src_ip, self.guest_ip, src_port, guest_port, &data);
+            self.rx_queue.push_back(frame);
         }
     }
 
@@ -168,6 +166,17 @@ impl UserModeNat {
         let dst_ip = Ipv4Addr::new(frame[30], frame[31], frame[32], frame[33]);
         let payload = &frame[14 + ihl..];
         match proto {
+            IP_PROTO_TCP => {
+                // La puerta de enlace no da acceso a los servicios locales del host.
+                let allowed = dst_ip != self.gateway_ip && dst_ip != self.dns_ip
+                    && !dst_ip.is_unspecified() && (self.allow_loopback || !dst_ip.is_loopback());
+                let total = usize::from(u16::from_be_bytes([frame[16], frame[17]]));
+                let payload = &payload[..total.saturating_sub(ihl).min(payload.len())];
+                let mut out = Vec::new();
+                self.tcp.from_guest(self.guest_ip, dst_ip, payload, allowed, &mut out);
+                self.queue_tcp(out);
+                Ok(())
+            }
             IP_PROTO_ICMP => self.handle_icmp(src_ip, dst_ip, payload),
             IP_PROTO_UDP => self.handle_udp(src_ip, dst_ip, payload),
             _ => Ok(()),
@@ -194,7 +203,7 @@ impl UserModeNat {
         Ok(())
     }
 
-    fn handle_udp(&mut self, src_ip: Ipv4Addr, dst_ip: Ipv4Addr, payload: &[u8]) -> Result<(), NetworkError> {
+    fn handle_udp(&mut self, _src_ip: Ipv4Addr, dst_ip: Ipv4Addr, payload: &[u8]) -> Result<(), NetworkError> {
         if payload.len() < 8 { return Ok(()); }
         let src_port = u16::from_be_bytes([payload[0], payload[1]]);
         let dst_port = u16::from_be_bytes([payload[2], payload[3]]);
@@ -207,25 +216,27 @@ impl UserModeNat {
             return Ok(());
         }
 
-        // Solo un flujo UDP pendiente a la vez (suficiente para validación M8)
-        if self.pending_udp.is_some() {
-            return Ok(());
-        }
-        let Some(sock) = &self.udp_socket else { return Ok(()); };
         let target_ip = if dst_ip == self.gateway_ip || dst_ip == self.dns_ip {
             // resolver simple: DNS/gateway virtual -> DNS público de respaldo
             Ipv4Addr::new(8, 8, 8, 8)
         } else {
             dst_ip
         };
-        let _ = sock.send_to(data, SocketAddrV4::new(target_ip, dst_port));
-        self.pending_udp = Some(PendingUdp {
-            guest_port: src_port,
-            dst_ip,
-            dst_port,
-            started: Instant::now(),
-        });
-        let _ = src_ip; // reservado para NAT completa
+        let key = (src_port, dst_ip, dst_port);
+        if !self.udp_flows.contains_key(&key) {
+            if self.udp_flows.len() >= MAX_UDP_FLOWS {
+                return Ok(());
+            }
+            let Ok(socket) = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0)) else { return Ok(()); };
+            if socket.set_nonblocking(true).is_err() {
+                return Ok(());
+            }
+            self.udp_flows.insert(key, UdpFlow { socket, used: Instant::now() });
+        }
+        if let Some(flow) = self.udp_flows.get_mut(&key) {
+            flow.used = Instant::now();
+            let _ = flow.socket.send_to(data, SocketAddrV4::new(target_ip, dst_port));
+        }
         Ok(())
     }
 
