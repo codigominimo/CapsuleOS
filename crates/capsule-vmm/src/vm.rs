@@ -15,7 +15,7 @@ use crate::config::{VmBackendKind, VmConfig};
 use crate::device::VirtualDevice;
 use crate::state::{VcpuExit, VmStatus};
 use crate::traits::VmmError;
-use capsule_boot::{Framebuffer, LinuxBootInfo, LinuxKernelLoader};
+use capsule_boot::{unpack_kernel, Framebuffer, LinuxBootInfo, LinuxKernelLoader};
 use capsule_core::types::GuestAddress;
 use capsule_cpu::long::{IoBus, LongCpu, LongExit};
 use capsule_cpu::{CpuExitReason, Registers, SimpleVcpu};
@@ -457,7 +457,17 @@ impl VirtualMachine {
                     .map_err(|e| VmmError::InitializationFailed(e.to_string()))?;
             } else {
                 let mut cpu = LongCpu::new(&mut self.memory, boot_info.pml4_addr.raw(), LINUX_GDT_ADDR, 31);
-                cpu.rip = entry64;
+                // Sin KASLR, el kernel se descomprime aquí: emulado tarda mucho.
+                cpu.rip = cmdline
+                    .split_whitespace()
+                    .any(|a| a == "nokaslr")
+                    .then(|| {
+                        let limit = self.framebuffer.map_or(self.memory.size() as u64, |fb| fb.addr);
+                        let initrd = initramfs_bytes.map_or(0, |i| i.len() as u64 + 0x1000);
+                        unpack_kernel(&mut self.memory, kernel_bytes, limit.saturating_sub(initrd))
+                    })
+                    .flatten()
+                    .unwrap_or(entry64);
                 cpu.regs[capsule_cpu::long::RSP] = regs.rsp;
                 cpu.regs[capsule_cpu::long::RSI] = regs.rsi;
                 self.exec = ExecutionBackend::Long(Some(Box::new(cpu)));

@@ -24,6 +24,7 @@ dependencies = [
  "capsule-core",
  "capsule-cpu",
  "capsule-memory",
+ "flate2",
 ]
 
 [[package]]
