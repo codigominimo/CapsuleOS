@@ -14,7 +14,7 @@ Prioridad: **arrancar un Linux real con WHPX** y dejar SeaBIOS para después. Co
 | **1. Modo de 64 bits en WHPX** (hecha) | Preparar el estado inicial (paginación, modo largo) y la carga del kernel | Un kernel real imprime sus primeras líneas por el puerto serie |
 | **2. Linux hasta la consola** (hecha) | Interrupciones, temporizadores, APIC y MMIO | Se llega a una shell de BusyBox y se puede escribir en ella |
 | **3. Alpine con disco** (hecha) | Disco `virtio-blk` con copy-on-write | Alpine arranca y los cambios siguen ahí al reiniciar |
-| **4. La primera cápsula** | Arrancar desde los datos incluidos en el `.exe` | Doble clic en `Alpine.exe` abre Alpine; se publica la versión 0.1 |
+| **4. La primera cápsula** (hecha; la 0.1 sin publicar) | Arrancar desde los datos incluidos en el `.exe` | Doble clic en `Alpine.exe` abre Alpine; se publica la versión 0.1 |
 | **5. Usable a diario** | Red con TCP y mejor vídeo y teclado | Se pueden instalar paquetes desde Alpine |
 | **6. Ampliar** | BIOS/UEFI, más sistemas y completar el emulador (`PUSH`/`POP` en 64 bits, `INC`/`DEC`, interrupciones en modo real) | Cada sistema se marca como soportado solo con una prueba que lo arranque |
 

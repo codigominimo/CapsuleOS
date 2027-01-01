@@ -55,6 +55,8 @@ pub struct CapsuleManifest {
     pub kernel_cmdline: Option<String>,
     pub initrd_bytes: Option<u64>,
     pub disk_sector_size: Option<u32>,
+    /// Tamano del disco de datos que se crea junto al ejecutable.
+    pub disk_bytes: Option<u64>,
 }
 
 impl CapsuleManifest {
@@ -69,6 +71,7 @@ impl CapsuleManifest {
         if let Some(v) = &self.kernel_cmdline { push_kv(&mut out, "kernel_cmdline", v); }
         if let Some(v) = self.initrd_bytes { push_kv(&mut out, "initrd_bytes", &v.to_string()); }
         if let Some(v) = self.disk_sector_size { push_kv(&mut out, "disk_sector_size", &v.to_string()); }
+        if let Some(v) = self.disk_bytes { push_kv(&mut out, "disk_bytes", &v.to_string()); }
         out
     }
 
@@ -83,6 +86,7 @@ impl CapsuleManifest {
         let mut kernel_cmdline = None;
         let mut initrd_bytes = None;
         let mut disk_sector_size = None;
+        let mut disk_bytes = None;
         for line in s.lines() {
             if line.trim().is_empty() { continue; }
             let (k, v) = line.split_once('=').ok_or_else(|| format!("manifest line: {line}"))?;
@@ -96,6 +100,7 @@ impl CapsuleManifest {
                 "kernel_cmdline" => kernel_cmdline = Some(v.to_string()),
                 "initrd_bytes" => initrd_bytes = Some(v.parse::<u64>().map_err(|e| e.to_string())?),
                 "disk_sector_size" => disk_sector_size = Some(v.parse::<u32>().map_err(|e| e.to_string())?),
+                "disk_bytes" => disk_bytes = Some(v.parse::<u64>().map_err(|e| e.to_string())?),
                 _ => {}
             }
         }
@@ -109,6 +114,7 @@ impl CapsuleManifest {
             kernel_cmdline,
             initrd_bytes,
             disk_sector_size,
+            disk_bytes,
         })
     }
 }

@@ -30,6 +30,8 @@
 //! - (Sin argumentos)              : Abre la interfaz grafica Win32 con diagnostico y render de framebuffer en tiempo real.
 
 use capsule_boot::HDRS_MAGIC;
+mod capsule;
+use capsule::{run_boot_linux, run_pack};
 use capsule_bundle::{CapsuleBundle, CapsuleManifest, PayloadCompression};
 use capsule_core::types::{ByteSize, GuestAddress};
 use capsule_core::{HostInfo, WhpxStatus, CAPSULE_VERSION};
@@ -75,6 +77,15 @@ fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
 fn try_boot_appended_bundle() -> Result<bool, Box<dyn std::error::Error>> {
     let exe = std::env::current_exe()?;
     let Some(bundle) = CapsuleBundle::read_from_appended_exe(&exe)? else { return Ok(false); };
+    if bundle.manifest.payload_kind == capsule::KIND {
+        if let Err(e) = capsule::run_capsule(&exe, &bundle) {
+            // Con doble clic la ventana se cerraria antes de poder leer el error.
+            eprintln!("Error: {e}\nHace falta Windows con la caracteristica 'Plataforma del hipervisor de Windows'.\nPulsa Intro para cerrar.");
+            let _ = std::io::stdin().read_line(&mut String::new());
+            std::process::exit(1);
+        }
+        return Ok(true);
+    }
     println!("==================================================");
     println!("   CapsuleOS Single-EXE Bundle Detectado        ");
     println!("==================================================");
@@ -1273,6 +1284,7 @@ fn run_test_bundle(bundle_path: Option<&str>) -> Result<(), Box<dyn std::error::
             kernel_cmdline: None,
             initrd_bytes: None,
             disk_sector_size: None,
+            disk_bytes: None,
         },
         payload: b"CAPSULE_PAYLOAD_M15_SYNTHETIC_REPEATED_".repeat(128).to_vec(),
         compression: PayloadCompression::Deflate,
@@ -1338,6 +1350,7 @@ fn run_test_capsule_build(
             kernel_cmdline: Some("console=ttyS0".to_string()),
             initrd_bytes: None,
             disk_sector_size,
+            disk_bytes: None,
         },
         payload,
         compression: PayloadCompression::Deflate,
@@ -1466,95 +1479,6 @@ fn run_test_studio() -> Result<(), Box<dyn std::error::Error>> {
     println!("--------------------------------------------------");
     println!("  M21 condicionado: PASS (artefactos/checklist verificables, sin claim falso)");
     println!("==================================================");
-    Ok(())
-}
-
-/// Abre la imagen RAW en solo lectura con un overlay copy-on-write al lado.
-fn open_overlay_disk(
-    image: &str,
-) -> Result<Box<dyn capsule_storage::BlockDevice>, Box<dyn std::error::Error>> {
-    use capsule_storage::{CowOverlayDisk, RawDiskImage};
-    let base = RawDiskImage::open_read_only(image, 512)?;
-    let overlay = format!("{image}.cow");
-    let disk = if std::path::Path::new(&overlay).exists() {
-        CowOverlayDisk::open(base, &overlay)?
-    } else {
-        CowOverlayDisk::create(base, &overlay)?
-    };
-    Ok(Box::new(disk))
-}
-
-/// Arranca un kernel Linux de 64 bits con WHPX y muestra su consola serie.
-fn run_boot_linux(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
-    // --disk <imagen>: disco virtio cuyos cambios se guardan en <imagen>.cow.
-    let mut args = args.to_vec();
-    let mut disk = None;
-    if let Some(i) = args.iter().position(|a| a == "--disk") {
-        let image = args.get(i + 1).ok_or("falta la imagen tras --disk")?.clone();
-        args.drain(i..i + 2);
-        disk = Some(open_overlay_disk(&image)?);
-    }
-    let path = args.first().ok_or("uso: capsule boot-linux <kernel> [initrd|-] [cmdline]")?;
-    let kernel = std::fs::read(path)?;
-    let initrd = match args.get(1).filter(|a| a.as_str() != "-") {
-        Some(p) => Some(std::fs::read(p)?),
-        None => None,
-    };
-    let cmdline = args.get(2).map(String::as_str).unwrap_or(
-        "console=ttyS0 earlyprintk=serial,ttyS0,115200 nokaslr nolapic noapic tsc=reliable",
-    );
-    let config = VmConfig {
-        name: "boot-linux".to_string(),
-        vcpu_count: 1,
-        memory_size: ByteSize::from_mib(512),
-        backend: capsule_vmm::VmBackendKind::Whpx,
-        firmware_bios_path: None,
-        firmware_uefi_path: None,
-        linux_kernel_path: None,
-        linux_initrd_path: None,
-        linux_cmdline: None,
-    };
-    let mut vm = VirtualMachine::new_whpx(config)?;
-    if let Some(disk) = disk {
-        vm.attach_virtio_disk(disk);
-    }
-    let info = vm.load_linux(&kernel, cmdline, initrd.as_deref())?;
-    if info.entry64.is_none() {
-        return Err("el kernel no ofrece punto de entrada de 64 bits".into());
-    }
-    // Lo que se teclea (linea a linea) llega al guest por el puerto serie.
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut line = String::new();
-        while matches!(std::io::stdin().read_line(&mut line), Ok(n) if n > 0) {
-            let bytes = line.replace("\r\n", "\n").into_bytes();
-            line.clear();
-            if tx.send(bytes).is_err() {
-                break;
-            }
-        }
-    });
-    // Con initrd la sesion es interactiva; sin el, basta para ver el arranque.
-    let seconds = if initrd.is_some() { 3600 } else { 20 };
-    let mut held = Vec::new();
-    let halted = vm.run_whpx_for(std::time::Duration::from_secs(seconds), Some(&rx), |bytes| {
-        use std::io::Write;
-        let mut out = std::io::stdout();
-        // Se descarta ESC[6n (consulta del cursor): la respuesta de la terminal ensuciaria la entrada.
-        const QUERY: &[u8] = b"\x1b[6n";
-        let mut text = Vec::with_capacity(bytes.len());
-        for &b in bytes {
-            held.push(b);
-            if held == QUERY {
-                held.clear();
-            } else if !QUERY.starts_with(&held) {
-                text.append(&mut held);
-            }
-        }
-        let _ = out.write_all(&text);
-        let _ = out.flush();
-    })?;
-    println!("\n[capsule] {}", if halted { "el guest ejecutó HLT" } else { "tiempo agotado" });
     Ok(())
 }
 
@@ -3305,6 +3229,14 @@ fn main() {
     if args.iter().any(|arg| arg == "test-input" || arg == "--test-input") {
         if let Err(e) = run_test_input() {
             eprintln!("Error en test-input: {}", e);
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    if let Some(pos) = args.iter().position(|arg| arg == "pack") {
+        if let Err(e) = run_pack(&args[pos + 1..]) {
+            eprintln!("Error en pack: {}", e);
             std::process::exit(1);
         }
         return;

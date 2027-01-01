@@ -33,7 +33,7 @@ La idea: descargas `Alpine.exe`, haces doble clic y se abre una ventana con Alpi
 | Red (virtio-net con NAT) | Básica: ARP, DHCP, ping a la puerta de enlace y UDP. Sin TCP |
 | Vídeo | Framebuffer básico |
 | Firmware BIOS / UEFI | Solo un BIOS mínimo propio; SeaBIOS y OVMF no están soportados |
-| Crear un `.exe` con datos dentro | Empaqueta el archivo, pero no arranca un sistema desde él |
+| Crear un `.exe` que arranque Linux | Funciona con Alpine (`pack`), en Windows con la Plataforma del hipervisor activada |
 | Arrancar Ubuntu, Debian, FreeBSD o Windows | **No soportado** (Alpine sí, siguiendo los pasos de más abajo) |
 | ARM64 y RISC-V | No implementado |
 
@@ -109,6 +109,16 @@ fsutil file createnew alpine.img 268435456
 ```
 
 La primera vez instala Alpine en el disco. Los cambios se guardan en `alpine.img.cow` y se sale con `poweroff`.
+
+### Una cápsula: Alpine en un solo `.exe`
+
+Con los archivos del paso anterior:
+
+```powershell
+.\target\release\capsule.exe pack vmlinuz-virt alpine-initramfs Alpine.exe
+```
+
+Al abrir `Alpine.exe` arranca Alpine en su consola. Lo que guardes queda en `Alpine.exe.data`, junto al ejecutable. El equipo necesita Windows con la **Plataforma del hipervisor de Windows** activada. Si repartes la cápsula, ten en cuenta las licencias de lo que lleva dentro (el kernel de Linux es GPL).
 
 ## Cómo está organizado
 

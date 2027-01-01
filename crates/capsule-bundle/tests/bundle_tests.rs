@@ -12,6 +12,7 @@ fn manifest(name: &str) -> CapsuleManifest {
         kernel_cmdline: None,
         initrd_bytes: None,
         disk_sector_size: None,
+            disk_bytes: None,
     }
 }
 
