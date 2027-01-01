@@ -204,7 +204,9 @@ impl OperandLocation {
                 }
             }
 
-            Ok(OperandLocation::Memory(GuestAddress::new(seg_base.wrapping_add(addr & 0xFFFF))))
+            // Direccionamiento de 32/64 bits: sin modo largo la dirección efectiva es de 32 bits.
+            if !regs.long_mode_active() { addr &= 0xFFFF_FFFF; }
+            Ok(OperandLocation::Memory(GuestAddress::new(seg_base.wrapping_add(addr))))
         }
     }
 

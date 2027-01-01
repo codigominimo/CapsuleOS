@@ -307,20 +307,14 @@ impl SimpleVcpu {
             // MOV r8, imm8 (0xB0..=0xB7)
             0xB0..=0xB7 => {
                 let reg_idx = (opcode - 0xB0) + if rex.b { 8 } else { 0 };
-                let imm = mem
-                    .read_u8(GuestAddress::new(self.regs.rip))
-                    .map_err(|e| format!("Error leyendo imm8: {}", e))?;
-                self.regs.rip += 1;
+                let imm = self.fetch_u8(mem)?;
                 self.regs.set_reg8(reg_idx, imm, rex.present);
                 Ok(None)
             }
 
             // ALU AL, imm8: TEST(0xA8), AND(0x24), OR(0x0C), XOR(0x34), CMP(0x3C)
             0xA8 | 0x24 | 0x0C | 0x34 | 0x3C => {
-                let imm = mem
-                    .read_u8(GuestAddress::new(self.regs.rip))
-                    .map_err(|e| e.to_string())?;
-                self.regs.rip += 1;
+                let imm = self.fetch_u8(mem)?;
                 let al = self.regs.get_reg8(0, rex.present);
                 match opcode {
                     0xA8 => { // TEST AL, imm8
@@ -359,8 +353,7 @@ impl SimpleVcpu {
 
             // INT imm8
             0xCD => {
-                let vec = mem.read_u8(GuestAddress::new(self.regs.rip)).map_err(|e| e.to_string())?;
-                self.regs.rip += 1;
+                let vec = self.fetch_u8(mem)?;
                 self.raise_software_interrupt(vec, mem)?;
                 Ok(None)
             }
@@ -384,16 +377,13 @@ impl SimpleVcpu {
             0xB8..=0xBF => {
                 let reg_idx = (opcode - 0xB8) + if rex.b { 8 } else { 0 };
                 if is_64bit {
-                    let imm = mem
-                        .read_u64(GuestAddress::new(self.regs.rip))
-                        .map_err(|e| format!("Error leyendo imm64: {}", e))?;
-                    self.regs.rip += 8;
+                    let imm = self.fetch_u64(mem)?;
                     self.regs.set_reg64(reg_idx, imm);
+                } else if operand_size_16 {
+                    let imm = self.fetch_u16(mem)?;
+                    self.regs.set_reg16(reg_idx, imm);
                 } else {
-                    let imm = mem
-                        .read_u32(GuestAddress::new(self.regs.rip))
-                        .map_err(|e| format!("Error leyendo imm32: {}", e))?;
-                    self.regs.rip += 4;
+                    let imm = self.fetch_u32(mem)?;
                     self.regs.set_reg32(reg_idx, imm);
                 }
                 Ok(None)
@@ -401,19 +391,17 @@ impl SimpleVcpu {
 
             // MOV r/m, r (0x89)
             0x89 => {
-                let modrm_byte = mem.read_u8(GuestAddress::new(self.regs.rip)).map_err(|e| e.to_string())?;
-                self.regs.rip += 1;
+                let modrm_byte = self.fetch_u8(mem)?;
                 let modrm = ModRm::parse(modrm_byte, &rex);
-                let reg_val = if is_64bit { self.regs.get_reg64(modrm.reg) } else { self.regs.get_reg32(modrm.reg) as u64 };
+                let size16 = !is_64bit && operand_size_16; let reg_val = if is_64bit { self.regs.get_reg64(modrm.reg) } else { self.regs.get_reg32(modrm.reg) as u64 };
                 let seg_base = self.seg_override_base.unwrap_or(if real_mode { (self.regs.ds as u64)<<4 } else { 0 }); let rm_loc = OperandLocation::resolve_rm_with_seg(&modrm, &rex, &mut self.regs, mem, real_mode || addr_size_16, seg_base)?;
-                rm_loc.write_val(reg_val, is_64bit, &mut self.regs, mem)?;
+                if size16 { rm_loc.write_u16(reg_val as u16, &mut self.regs, mem)?; } else { rm_loc.write_val(reg_val, is_64bit, &mut self.regs, mem)?; }
                 Ok(None)
             }
 
             // MOV r/m8, r8 (0x88)
             0x88 => {
-                let modrm_byte = mem.read_u8(GuestAddress::new(self.regs.rip)).map_err(|e| e.to_string())?;
-                self.regs.rip += 1;
+                let modrm_byte = self.fetch_u8(mem)?;
                 let modrm = ModRm::parse(modrm_byte, &rex);
                 let reg_val = self.regs.get_reg8(modrm.reg, rex.present);
                 let seg_base = self.seg_override_base.unwrap_or(if real_mode { (self.regs.ds as u64)<<4 } else { 0 }); let rm_loc = OperandLocation::resolve_rm_with_seg(&modrm, &rex, &mut self.regs, mem, real_mode || addr_size_16, seg_base)?;
@@ -423,8 +411,7 @@ impl SimpleVcpu {
 
             // MOV r8, r/m8 (0x8A)
             0x8A => {
-                let modrm_byte = mem.read_u8(GuestAddress::new(self.regs.rip)).map_err(|e| e.to_string())?;
-                self.regs.rip += 1;
+                let modrm_byte = self.fetch_u8(mem)?;
                 let modrm = ModRm::parse(modrm_byte, &rex);
                 let seg_base = self.seg_override_base.unwrap_or(if real_mode { (self.regs.ds as u64)<<4 } else { 0 }); let rm_loc = OperandLocation::resolve_rm_with_seg(&modrm, &rex, &mut self.regs, mem, real_mode || addr_size_16, seg_base)?;
                 let byte_val = rm_loc.read_u8(&rex, &self.regs, mem)?;
@@ -495,8 +482,7 @@ impl SimpleVcpu {
 
             // TEST r/m8, r8 (0x84)
             0x84 => {
-                let modrm_byte = mem.read_u8(GuestAddress::new(self.regs.rip)).map_err(|e| e.to_string())?;
-                self.regs.rip += 1;
+                let modrm_byte = self.fetch_u8(mem)?;
                 let modrm = ModRm::parse(modrm_byte, &rex);
                 let reg_val = self.regs.get_reg8(modrm.reg, rex.present);
                 let seg_base = self.seg_override_base.unwrap_or(if real_mode { (self.regs.ds as u64)<<4 } else { 0 }); let rm_loc = OperandLocation::resolve_rm_with_seg(&modrm, &rex, &mut self.regs, mem, real_mode || addr_size_16, seg_base)?;
@@ -550,8 +536,7 @@ impl SimpleVcpu {
 
             // LEA r, m (0x8D)
             0x8D => {
-                let modrm_byte = mem.read_u8(GuestAddress::new(self.regs.rip)).map_err(|e| e.to_string())?;
-                self.regs.rip += 1;
+                let modrm_byte = self.fetch_u8(mem)?;
                 let modrm = ModRm::parse(modrm_byte, &rex);
                 let seg_base = self.seg_override_base.unwrap_or(if real_mode { (self.regs.ds as u64)<<4 } else { 0 });
                 let rm_loc = OperandLocation::resolve_rm_with_seg(&modrm, &rex, &mut self.regs, mem, real_mode || addr_size_16, seg_base)?;
@@ -563,13 +548,14 @@ impl SimpleVcpu {
 
             // MOV r, r/m (0x8B)
             0x8B => {
-                let modrm_byte = mem.read_u8(GuestAddress::new(self.regs.rip)).map_err(|e| e.to_string())?;
-                self.regs.rip += 1;
+                let modrm_byte = self.fetch_u8(mem)?;
                 let modrm = ModRm::parse(modrm_byte, &rex);
                 let seg_base = self.seg_override_base.unwrap_or(if real_mode { (self.regs.ds as u64)<<4 } else { 0 }); let rm_loc = OperandLocation::resolve_rm_with_seg(&modrm, &rex, &mut self.regs, mem, real_mode || addr_size_16, seg_base)?;
-                let val = rm_loc.read_val(is_64bit, &self.regs, mem)?;
+                let size16 = !is_64bit && operand_size_16; let val = if size16 { rm_loc.read_u16(&self.regs, mem)? as u64 } else { rm_loc.read_val(is_64bit, &self.regs, mem)? };
                 if is_64bit {
                     self.regs.set_reg64(modrm.reg, val);
+                } else if size16 {
+                    self.regs.set_reg16(modrm.reg, val as u16);
                 } else {
                     self.regs.set_reg32(modrm.reg, val as u32);
                 }
@@ -578,8 +564,7 @@ impl SimpleVcpu {
 
             // MOV r/m, imm16/32 (0xC7 /0)
             0xC7 => {
-                let modrm_byte = mem.read_u8(GuestAddress::new(self.regs.rip)).map_err(|e| e.to_string())?;
-                self.regs.rip += 1;
+                let modrm_byte = self.fetch_u8(mem)?;
                 let modrm = ModRm::parse(modrm_byte, &rex);
                 let seg_base = self.seg_override_base.unwrap_or(if real_mode { (self.regs.ds as u64)<<4 } else { 0 }); let rm_loc = OperandLocation::resolve_rm_with_seg(&modrm, &rex, &mut self.regs, mem, real_mode || addr_size_16, seg_base)?;
                 if (modrm.reg & 7) != 0 { return Ok(Some(CpuExitReason::Exception { vector: 6, error_code: None })); }
@@ -691,8 +676,7 @@ impl SimpleVcpu {
 
             // SUB r/m, r (0x29)
             0x29 => {
-                let modrm_byte = mem.read_u8(GuestAddress::new(self.regs.rip)).map_err(|e| e.to_string())?;
-                self.regs.rip += 1;
+                let modrm_byte = self.fetch_u8(mem)?;
                 let modrm = ModRm::parse(modrm_byte, &rex);
                 let reg_val = if is_64bit { self.regs.get_reg64(modrm.reg) } else { self.regs.get_reg32(modrm.reg) as u64 };
                 let seg_base = self.seg_override_base.unwrap_or(if real_mode { (self.regs.ds as u64)<<4 } else { 0 }); let rm_loc = OperandLocation::resolve_rm_with_seg(&modrm, &rex, &mut self.regs, mem, real_mode || addr_size_16, seg_base)?;
@@ -712,8 +696,7 @@ impl SimpleVcpu {
 
             // CMP r/m, r (0x39)
             0x39 => {
-                let modrm_byte = mem.read_u8(GuestAddress::new(self.regs.rip)).map_err(|e| e.to_string())?;
-                self.regs.rip += 1;
+                let modrm_byte = self.fetch_u8(mem)?;
                 let modrm = ModRm::parse(modrm_byte, &rex);
                 let reg_val = if is_64bit { self.regs.get_reg64(modrm.reg) } else { self.regs.get_reg32(modrm.reg) as u64 };
                 let seg_base = self.seg_override_base.unwrap_or(if real_mode { (self.regs.ds as u64)<<4 } else { 0 }); let rm_loc = OperandLocation::resolve_rm_with_seg(&modrm, &rex, &mut self.regs, mem, real_mode || addr_size_16, seg_base)?;
@@ -731,8 +714,7 @@ impl SimpleVcpu {
 
             // XOR r/m, r (0x31)
             0x31 => {
-                let modrm_byte = mem.read_u8(GuestAddress::new(self.regs.rip)).map_err(|e| e.to_string())?;
-                self.regs.rip += 1;
+                let modrm_byte = self.fetch_u8(mem)?;
                 let modrm = ModRm::parse(modrm_byte, &rex);
                 let reg_val = if is_64bit { self.regs.get_reg64(modrm.reg) } else { self.regs.get_reg32(modrm.reg) as u64 };
                 let seg_base = self.seg_override_base.unwrap_or(if real_mode { (self.regs.ds as u64)<<4 } else { 0 }); let rm_loc = OperandLocation::resolve_rm_with_seg(&modrm, &rex, &mut self.regs, mem, real_mode || addr_size_16, seg_base)?;
@@ -745,8 +727,7 @@ impl SimpleVcpu {
 
             // TEST r/m, r (0x85)
             0x85 => {
-                let modrm_byte = mem.read_u8(GuestAddress::new(self.regs.rip)).map_err(|e| e.to_string())?;
-                self.regs.rip += 1;
+                let modrm_byte = self.fetch_u8(mem)?;
                 let modrm = ModRm::parse(modrm_byte, &rex);
                 let reg_val = if is_64bit { self.regs.get_reg64(modrm.reg) } else { self.regs.get_reg32(modrm.reg) as u64 };
                 let seg_base = self.seg_override_base.unwrap_or(if real_mode { (self.regs.ds as u64)<<4 } else { 0 }); let rm_loc = OperandLocation::resolve_rm_with_seg(&modrm, &rex, &mut self.regs, mem, real_mode || addr_size_16, seg_base)?;
@@ -758,11 +739,10 @@ impl SimpleVcpu {
 
             // Grupo 4: INC / DEC (0xFF /0 o /1)
             0xFF => {
-                let modrm_byte = mem.read_u8(GuestAddress::new(self.regs.rip)).map_err(|e| e.to_string())?;
-                self.regs.rip += 1;
+                let modrm_byte = self.fetch_u8(mem)?;
                 let modrm = ModRm::parse(modrm_byte, &rex);
                 let seg_base = self.seg_override_base.unwrap_or(if real_mode { (self.regs.ds as u64)<<4 } else { 0 }); let rm_loc = OperandLocation::resolve_rm_with_seg(&modrm, &rex, &mut self.regs, mem, real_mode || addr_size_16, seg_base)?;
-                let val = rm_loc.read_val(is_64bit, &self.regs, mem)?;
+                let near16 = !is_64bit && operand_size_16 && matches!(modrm.reg & 0x07, 2 | 4); let val = if near16 { rm_loc.read_u16(&self.regs, mem)? as u64 } else { rm_loc.read_val(is_64bit, &self.regs, mem)? };
 
                 match modrm.reg & 0x07 {
                     0 => {
@@ -792,7 +772,7 @@ impl SimpleVcpu {
                     2 => {
                         // CALL r/m (near, indirect)
                         let ret_addr = self.regs.rip;
-                        { let size16=!is_64bit && (operand_size_16 || real_mode); self.push_val(mem, ret_addr, size16, is_64bit)?; }
+                        { let size16=!is_64bit && operand_size_16; self.push_val(mem, ret_addr, size16, is_64bit)?; }
                         self.regs.rip = val;
                     }
                     4 => {
@@ -836,16 +816,15 @@ impl SimpleVcpu {
 
             // JMP rel8 (0xEB)
             0xEB => {
-                let rel8 = mem.read_u8(GuestAddress::new(self.regs.rip)).map_err(|e| e.to_string())? as i8;
-                self.regs.rip += 1;
-                self.regs.rip = (self.regs.rip as i64).wrapping_add(rel8 as i64) as u64;
+                let rel8 = self.fetch_u8(mem)? as i8;
+                self.regs.rip = (self.regs.rip as i64).wrapping_add(rel8 as i64) as u64; if !is_64bit && operand_size_16 { self.regs.rip &= 0xFFFF; }
                 Ok(None)
             }
 
             // JMP rel16/rel32 (0xE9)
             0xE9 => {
-                let rel = if !is_64bit && (operand_size_16 || real_mode) { self.fetch_u16(mem)? as i16 as i64 } else { self.fetch_u32(mem)? as i32 as i64 };
-                self.regs.rip = (self.regs.rip as i64).wrapping_add(rel) as u64;
+                let rel = if !is_64bit && operand_size_16 { self.fetch_u16(mem)? as i16 as i64 } else { self.fetch_u32(mem)? as i32 as i64 };
+                self.regs.rip = (self.regs.rip as i64).wrapping_add(rel) as u64; if !is_64bit && operand_size_16 { self.regs.rip &= 0xFFFF; }
                 Ok(None)
             }
 
@@ -875,19 +854,18 @@ impl SimpleVcpu {
 
             // CALL rel32 (0xE8)
             0xE8 => {
-                let rel32 = mem.read_u32(GuestAddress::new(self.regs.rip)).map_err(|e| e.to_string())? as i32;
-                self.regs.rip += 4;
+                let size16 = !is_64bit && operand_size_16; let rel = if size16 { self.fetch_u16(mem)? as i16 as i64 } else { self.fetch_u32(mem)? as i32 as i64 };
                 // Empujar la direcciÃ³n de retorno en la pila
                 let ret_addr = self.regs.rip;
-                { let size16=!is_64bit && (operand_size_16 || real_mode); self.push_val(mem, ret_addr, size16, is_64bit)?; }
+                self.push_val(mem, ret_addr, size16, is_64bit)?;
                 // Saltar al destino
-                self.regs.rip = (self.regs.rip as i64).wrapping_add(rel32 as i64) as u64;
+                self.regs.rip = (self.regs.rip as i64).wrapping_add(rel) as u64; if size16 { self.regs.rip &= 0xFFFF; }
                 Ok(None)
             }
 
             // RET (0xC3)
             0xC3 => {
-                let size16=!is_64bit && (operand_size_16 || real_mode); let ret_addr = self.pop_val(mem, size16, is_64bit)?;
+                let size16=!is_64bit && operand_size_16; let ret_addr = self.pop_val(mem, size16, is_64bit)?;
                 self.regs.rip = ret_addr;
                 Ok(None)
             }
@@ -918,8 +896,7 @@ impl SimpleVcpu {
 
             // Saltos condicionales Jcc rel8 (0x70..=0x7F)
             0x70..=0x7F => {
-                let rel8 = mem.read_u8(GuestAddress::new(self.regs.rip)).map_err(|e| e.to_string())? as i8;
-                self.regs.rip += 1;
+                let rel8 = self.fetch_u8(mem)? as i8;
 
                 let condition_met = match opcode {
                     0x70 => self.regs.of(),                 // JO
@@ -940,46 +917,34 @@ impl SimpleVcpu {
                 };
 
                 if condition_met {
-                    self.regs.rip = (self.regs.rip as i64).wrapping_add(rel8 as i64) as u64;
+                    self.regs.rip = (self.regs.rip as i64).wrapping_add(rel8 as i64) as u64; if !is_64bit && operand_size_16 { self.regs.rip &= 0xFFFF; }
                 }
                 Ok(None)
             }
 
             // IN AL, imm8 (0xE4)
             0xE4 => {
-                let port = mem
-                    .read_u8(GuestAddress::new(self.regs.rip))
-                    .map_err(|e| e.to_string())? as u16;
-                self.regs.rip += 1;
+                let port = self.fetch_u8(mem)? as u16;
                 Ok(Some(CpuExitReason::IoIn { port, size: 1 }))
             }
 
             // IN AX/EAX, imm8 (0xE5) - 0x66 selecciona AX
             0xE5 => {
-                let port = mem
-                    .read_u8(GuestAddress::new(self.regs.rip))
-                    .map_err(|e| e.to_string())? as u16;
-                self.regs.rip += 1;
+                let port = self.fetch_u8(mem)? as u16;
                 let size = if operand_size_16 { 2 } else { 4 };
                 Ok(Some(CpuExitReason::IoIn { port, size }))
             }
 
             // OUT imm8, AL (0xE6)
             0xE6 => {
-                let port = mem
-                    .read_u8(GuestAddress::new(self.regs.rip))
-                    .map_err(|e| e.to_string())? as u16;
-                self.regs.rip += 1;
+                let port = self.fetch_u8(mem)? as u16;
                 let data = (self.regs.rax & 0xFF) as u32;
                 Ok(Some(CpuExitReason::IoOut { port, data, size: 1 }))
             }
 
             // OUT imm8, AX/EAX (0xE7) - 0x66 selecciona AX
             0xE7 => {
-                let port = mem
-                    .read_u8(GuestAddress::new(self.regs.rip))
-                    .map_err(|e| e.to_string())? as u16;
-                self.regs.rip += 1;
+                let port = self.fetch_u8(mem)? as u16;
                 if operand_size_16 {
                     let data = (self.regs.rax & 0xFFFF) as u32;
                     Ok(Some(CpuExitReason::IoOut { port, data, size: 2 }))
@@ -1158,8 +1123,7 @@ impl SimpleVcpu {
             },
             // Jcc rel32 (0F 80..8F)
             0x80..=0x8F => {
-                let rel32 = mem.read_u32(GuestAddress::new(self.regs.rip)).map_err(|e| e.to_string())? as i32;
-                self.regs.rip += 4;
+                let size16 = !is_64bit && operand_size_16; let rel = if size16 { self.fetch_u16(mem)? as i16 as i64 } else { self.fetch_u32(mem)? as i32 as i64 };
                 let cond = match op2 {
                     0x80 => self.regs.of(),
                     0x81 => !self.regs.of(),
@@ -1179,7 +1143,7 @@ impl SimpleVcpu {
                     0x8F => !self.regs.zf() && (self.regs.sf() == self.regs.of()),
                     _ => false,
                 };
-                if cond { self.regs.rip = (self.regs.rip as i64).wrapping_add(rel32 as i64) as u64; if real_mode { self.regs.rip &= 0xFFFF; } }
+                if cond { self.regs.rip = (self.regs.rip as i64).wrapping_add(rel) as u64; if size16 { self.regs.rip &= 0xFFFF; } }
                 Ok(None)
             }
             // MOVZX r, r/m8 (0F B6) / r, r/m16 (0F B7)

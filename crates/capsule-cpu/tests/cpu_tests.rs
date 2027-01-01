@@ -133,3 +133,73 @@ fn test_fibonacci_sequence() {
     // F(0)=0, F(1)=1, F(2)=1, F(3)=2, F(4)=3, F(5)=5, F(6)=8, F(7)=13
     assert_eq!(vcpu.regs.eax(), 13, "Fibonacci(7) debe ser 13");
 }
+
+#[test]
+fn test_memory_operand_above_64k() {
+    // mov [rbx], eax
+    let (mut vcpu, _) = create_test_env(&[]);
+    vcpu.regs.rbx = 0x1_2000;
+    vcpu.regs.rax = 0x1122_3344;
+    let mut big = GuestMemory::new(128 * 1024).unwrap();
+    big.write_bytes(GuestAddress::new(0), &[0x89, 0x03]).unwrap();
+    vcpu.step(&mut big).unwrap();
+    assert_eq!(big.read_u32(GuestAddress::new(0x1_2000)).unwrap(), 0x1122_3344);
+    assert_eq!(big.read_u32(GuestAddress::new(0x2000)).unwrap(), 0);
+}
+
+#[test]
+fn test_real_mode_fetches_use_cs_base_and_imm16() {
+    // mov ax, 0x1234 ; jmp +2
+    let mut mem = GuestMemory::new(128 * 1024).unwrap();
+    mem.write_bytes(GuestAddress::new(0x1_0000), &[0xB8, 0x34, 0x12, 0xEB, 0x02]).unwrap();
+    let mut vcpu = SimpleVcpu::new(0);
+    vcpu.regs.real_mode = true;
+    vcpu.regs.cs_base = 0x1_0000;
+    vcpu.regs.rax = 0xAAAA_0000;
+    vcpu.step(&mut mem).unwrap();
+    assert_eq!((vcpu.regs.rax, vcpu.regs.rip), (0xAAAA_1234, 3));
+    vcpu.step(&mut mem).unwrap();
+    assert_eq!(vcpu.regs.rip, 7);
+}
+
+fn real_mode_env(code: &[u8]) -> (SimpleVcpu, GuestMemory) {
+    let (mut vcpu, mem) = create_test_env(code);
+    vcpu.regs.real_mode = true;
+    (vcpu, mem)
+}
+
+#[test]
+fn test_real_mode_call_ret_rel16() {
+    // call +1 ; hlt ; ret
+    let (mut vcpu, mut mem) = real_mode_env(&[0xE8, 0x01, 0x00, 0xF4, 0xC3]);
+    vcpu.step(&mut mem).unwrap();
+    assert_eq!((vcpu.regs.rip, vcpu.regs.rsp), (4, 0xEFFE));
+    vcpu.step(&mut mem).unwrap();
+    assert_eq!((vcpu.regs.rip, vcpu.regs.rsp), (3, 0xF000));
+}
+
+#[test]
+fn test_real_mode_jcc_rel16_wraps_ip() {
+    // jz -6 (0F 84 rel16): desde IP=4 salta a 0xFFFE
+    let (mut vcpu, mut mem) = real_mode_env(&[0x0F, 0x84, 0xFA, 0xFF]);
+    vcpu.regs.rflags |= capsule_cpu::FLAG_ZF;
+    vcpu.step(&mut mem).unwrap();
+    assert_eq!(vcpu.regs.rip, 0xFFFE);
+}
+
+#[test]
+fn test_real_mode_mov_16bit_operands() {
+    // mov [bx], ax ; mov cx, [bx] ; call dx
+    let (mut vcpu, mut mem) = real_mode_env(&[0x89, 0x07, 0x8B, 0x0F, 0xFF, 0xD2]);
+    mem.write_bytes(GuestAddress::new(0x100), &[0xEE; 4]).unwrap();
+    vcpu.regs.rbx = 0x100;
+    vcpu.regs.rax = 0x1234;
+    vcpu.regs.rcx = 0xAAAA_0000;
+    vcpu.regs.rdx = 0xBBBB_0040;
+    vcpu.step(&mut mem).unwrap();
+    assert_eq!(mem.read_u32(GuestAddress::new(0x100)).unwrap(), 0xEEEE_1234);
+    vcpu.step(&mut mem).unwrap();
+    assert_eq!(vcpu.regs.rcx, 0xAAAA_1234);
+    vcpu.step(&mut mem).unwrap();
+    assert_eq!(vcpu.regs.rip, 0x40);
+}
