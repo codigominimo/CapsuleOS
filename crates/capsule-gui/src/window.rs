@@ -9,7 +9,14 @@ use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, EndPaint, InvalidateRect, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
     DIB_RGB_COLORS, PAINTSTRUCT, SRCCOPY,
 };
+use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, VK_CONTROL, VK_INSERT, VK_SHIFT,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+const CF_UNICODETEXT: u32 = 13;
 
 pub struct Screen {
     /// Píxeles XRGB de arriba abajo, que actualiza el hilo de la máquina.
@@ -96,6 +103,41 @@ fn run(title: Vec<u16>, state: State) {
     closed.store(true, Ordering::Relaxed);
 }
 
+pub fn show_error(message: &str) {
+    let (text, title) = (wide(message), wide("CapsuleOS"));
+    // SAFETY: ambas cadenas terminan en cero y viven durante la llamada.
+    unsafe {
+        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR);
+    }
+}
+
+fn is_paste(key: u16) -> bool {
+    // SAFETY: solo consulta el estado del teclado de este hilo.
+    let down = |vk: u16| unsafe { GetKeyState(i32::from(vk)) } < 0;
+    down(VK_SHIFT) && ((key == u16::from(b'V') && down(VK_CONTROL)) || key == VK_INSERT)
+}
+
+fn clipboard_text(hwnd: HWND) -> String {
+    // SAFETY: el texto del portapapeles termina en cero y es válido mientras esté abierto.
+    unsafe {
+        if OpenClipboard(hwnd) == 0 {
+            return String::new();
+        }
+        let handle = GetClipboardData(CF_UNICODETEXT);
+        let mut text = String::new();
+        if !handle.is_null() {
+            let data = GlobalLock(handle) as *const u16;
+            if !data.is_null() {
+                let len = (0..).take_while(|&i| *data.add(i) != 0).count();
+                text = String::from_utf16_lossy(std::slice::from_raw_parts(data, len));
+                GlobalUnlock(handle);
+            }
+        }
+        CloseClipboard();
+        text
+    }
+}
+
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_TIMER => {
@@ -138,6 +180,20 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 );
             });
             EndPaint(hwnd, &paint);
+            0
+        }
+        // Ctrl+Mayús+V o Mayús+Insert pegan el portapapeles tecleándolo en el guest.
+        WM_KEYDOWN | WM_SYSKEYDOWN if is_paste(wparam as u16) => {
+            let text = clipboard_text(hwnd);
+            STATE.with(|s| {
+                if let Some(s) = s.borrow().as_ref() {
+                    // Primero se sueltan Ctrl y Mayús, que el guest cree pulsadas.
+                    let _ = s.keys.send(vec![0x9D, 0xAA, 0xB6, 0xE0, 0x9D]);
+                    for stroke in crate::keymap::strokes(&text) {
+                        let _ = s.keys.send(stroke);
+                    }
+                }
+            });
             0
         }
         // El scancode que da Windows es el mismo juego 1 que entrega el i8042 del guest.

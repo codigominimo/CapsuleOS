@@ -1,6 +1,6 @@
 name: CapsuleOS
 description: >
-  Máquina virtual para Windows escrita en Rust que arranca Alpine Linux desde un solo .exe, con consola por puerto serie, disco persistente y red saliente.
+  Máquina virtual para Windows escrita en Rust que arranca Alpine Linux desde un solo .exe, con ventana propia de texto, disco persistente y red saliente.
   Usa WHPX si está disponible; si no, una CPU emulada propia, mucho más lenta.
 status: experimental
 phase: development
@@ -11,5 +11,4 @@ goals:
   - Compartir entornos ya preparados para clase, pruebas o demostraciones
   - Probar cosas en un entorno aislado conservando intacto el disco original
 roadmap:
-  current: "Fase 5: mejor vídeo y teclado (la red TCP ya funciona)"
-  next: "Fase 6: arranque BIOS/UEFI y más sistemas"
+  current: "Fase 6: arranque BIOS/UEFI y más sistemas"

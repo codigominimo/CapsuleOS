@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::System::Console::{
-    GetConsoleMode, GetStdHandle, SetConsoleMode, SetConsoleOutputCP, ENABLE_ECHO_INPUT,
+    FreeConsole, GetConsoleMode, GetConsoleProcessList, GetStdHandle, SetConsoleMode, SetConsoleOutputCP, ENABLE_ECHO_INPUT,
     ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, ENABLE_PROCESSED_OUTPUT,
     ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING, STD_INPUT_HANDLE,
     STD_OUTPUT_HANDLE,
@@ -104,6 +104,18 @@ fn restore_console((input, output): (u32, u32)) {
     }
 }
 
+/// Con doble clic, Windows crea una consola solo para este proceso: se suelta para que quede la
+/// ventana. Si se lanzó desde una terminal, la consola es compartida y se conserva.
+fn release_own_console() {
+    let mut ids = [0u32; 2];
+    // SAFETY: `ids` tiene el tamaño que se indica.
+    unsafe {
+        if GetConsoleProcessList(ids.as_mut_ptr(), 2) == 1 {
+            FreeConsole();
+        }
+    }
+}
+
 fn run_linux(
     kernel: &[u8],
     initrd: Option<&[u8]>,
@@ -153,6 +165,9 @@ fn run_linux(
         return Err("el kernel no ofrece punto de entrada de 64 bits".into());
     }
 
+    if window {
+        release_own_console();
+    }
     let console = raw_console();
     let raw = console.is_some();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -178,10 +193,15 @@ fn run_linux(
     let screen = window.then(|| crate::window::open("CapsuleOS", SCREEN.0, SCREEN.1));
     let mut frame = vec![0u8; framebuffer.map_or(0, |fb| fb.len())];
     let mut painted = Instant::now();
+    let mut pending = std::collections::VecDeque::new();
     let hook = |vm: &mut VirtualMachine| {
         let Some(screen) = &screen else { return true };
-        while let Ok(codes) = screen.keys.try_recv() {
-            vm.inject_ps2_scancodes(&codes);
+        // De una en una: al pegar, el teclado emulado perdería las que no caben.
+        pending.extend(screen.keys.try_iter());
+        if !pending.is_empty() && vm.ps2_output_empty() {
+            if let Some(codes) = pending.pop_front() {
+                vm.inject_ps2_scancodes(&codes);
+            }
         }
         if painted.elapsed() >= Duration::from_millis(33) {
             painted = Instant::now();
@@ -300,6 +320,12 @@ pub fn run_capsule(exe: &Path, bundle: &CapsuleBundle) -> Result<(), Box<dyn Err
         None => None,
     };
     let cmdline = manifest.kernel_cmdline.as_deref().unwrap_or(CMDLINE);
-    let window = std::env::var_os("CAPSULE_WINDOW").is_some_and(|v| v == "1");
-    run_linux(kernel, Some(initrd), cmdline, manifest.memory_mib, disk, window)
+    // Las cápsulas se abren en ventana; CAPSULE_WINDOW=0 usa la consola.
+    let window = std::env::var_os("CAPSULE_WINDOW").is_none_or(|v| v != "0");
+    let result = run_linux(kernel, Some(initrd), cmdline, manifest.memory_mib, disk, window);
+    if let (true, Err(e)) = (window, &result) {
+        // La consola puede haberse soltado ya: el error se muestra también así.
+        crate::window::show_error(&e.to_string());
+    }
+    result
 }

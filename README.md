@@ -31,7 +31,7 @@ La idea: descargas `Alpine.exe`, haces doble clic y se abre una ventana con Alpi
 | Discos RAW y VHD, con cambios guardados aparte (copy-on-write) | Funciona en las pruebas |
 | Dispositivos virtuales (puerto serie, disco IDE, PCI, teclado, ratón) | Versiones básicas |
 | Red (virtio-net con NAT) | DHCP, DNS, UDP y conexiones TCP salientes; `apk` instala paquetes en Alpine. Sin conexiones entrantes. Las consultas DNS se reenvían a 8.8.8.8 |
-| Vídeo | Con `--window`, la consola de Alpine sale en una ventana propia de 1024x768 (solo texto, con la distribución de teclado de Windows) |
+| Vídeo | Las cápsulas abren la consola de Alpine en una ventana propia de 1024x768 (solo texto, con la distribución de teclado de Windows y pegado de texto) |
 | Firmware BIOS / UEFI | Solo un BIOS mínimo propio; SeaBIOS y OVMF no están soportados |
 | Crear un `.exe` que arranque Linux | Funciona con Alpine (`pack`); sin la Plataforma del hipervisor de Windows también arranca, mucho más despacio |
 | Arrancar Ubuntu, Debian, FreeBSD o Windows | **No soportado** (Alpine sí, siguiendo los pasos de más abajo) |
@@ -114,7 +114,7 @@ La primera vez instala Alpine en el disco. Los cambios se guardan en `alpine.img
 
 Las teclas llegan a Alpine según se pulsan (Tab, flechas y Ctrl+C incluidas) y la sesión toma el tamaño de la ventana al abrirse. Si cambias el tamaño después, ejecuta `resize`.
 
-Añadiendo `--window` a `boot-linux`, o con la variable de entorno `CAPSULE_WINDOW=1` en una cápsula, la sesión se abre en una ventana propia en lugar de la consola. La ventana toma la distribución de teclado que Windows tenga activa al arrancar (si la cambias después, hay que reiniciar la máquina). Todavía es opcional porque no permite copiar y pegar. El initramfs tiene que haberse creado con la versión actual del script.
+Una cápsula se abre en su propia ventana; con la variable de entorno `CAPSULE_WINDOW=0` usa la consola. En `boot-linux` la ventana se pide con `--window`. La ventana toma la distribución de teclado que Windows tenga activa al arrancar (si la cambias después, hay que reiniciar la máquina). Se pega texto con Ctrl+Mayús+V o Mayús+Insert; copiar desde la ventana todavía no se puede. El initramfs tiene que haberse creado con la versión actual del script.
 
 ### Una cápsula: Alpine en un solo `.exe`
 
@@ -124,7 +124,7 @@ Con los archivos del paso anterior:
 .\target\release\capsule.exe pack vmlinuz-virt alpine-initramfs Alpine.exe
 ```
 
-Al abrir `Alpine.exe` arranca Alpine en su consola. Lo que guardes queda en `Alpine.exe.data`, junto al ejecutable. Con la **Plataforma del hipervisor de Windows** activada arranca en segundos. Sin ella, la cápsula usa sola la CPU emulada de CapsuleOS: funciona igual, pero tarda unos 2 minutos en arrancar y los decimales de doble precisión extendida (`long double`) pierden precisión. Para probar ese modo en un equipo que sí tiene WHPX, define la variable de entorno `CAPSULE_BACKEND=software`. Si repartes la cápsula, ten en cuenta las licencias de lo que lleva dentro (el kernel de Linux es GPL).
+Al abrir `Alpine.exe` arranca Alpine en su ventana. Lo que guardes queda en `Alpine.exe.data`, junto al ejecutable. Con la **Plataforma del hipervisor de Windows** activada arranca en segundos. Sin ella, la cápsula usa sola la CPU emulada de CapsuleOS: funciona igual, pero tarda unos 2 minutos en arrancar y los decimales de doble precisión extendida (`long double`) pierden precisión. Para probar ese modo en un equipo que sí tiene WHPX, define la variable de entorno `CAPSULE_BACKEND=software`. Si repartes la cápsula, ten en cuenta las licencias de lo que lleva dentro (el kernel de Linux es GPL).
 
 Para generar el `capsule.exe` que se publica, con el tamaño mínimo:
 

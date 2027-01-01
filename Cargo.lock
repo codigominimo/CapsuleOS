@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "capsule-boot"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "capsule-core",
  "capsule-cpu",
@@ -28,7 +28,7 @@ dependencies = [
 
 [[package]]
 name = "capsule-bundle"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "capsule-core",
  "crc32fast",
@@ -39,14 +39,14 @@ dependencies = [
 
 [[package]]
 name = "capsule-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "windows-sys",
 ]
 
 [[package]]
 name = "capsule-cpu"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "capsule-core",
  "capsule-memory",
@@ -54,7 +54,7 @@ dependencies = [
 
 [[package]]
 name = "capsule-devices"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "capsule-core",
  "capsule-memory",
@@ -64,7 +64,7 @@ dependencies = [
 
 [[package]]
 name = "capsule-gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "capsule-boot",
  "capsule-bundle",
@@ -80,7 +80,7 @@ dependencies = [
 
 [[package]]
 name = "capsule-memory"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "capsule-core",
  "windows-sys",
@@ -88,21 +88,21 @@ dependencies = [
 
 [[package]]
 name = "capsule-network"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "capsule-core",
 ]
 
 [[package]]
 name = "capsule-storage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "capsule-core",
 ]
 
 [[package]]
 name = "capsule-vmm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "capsule-boot",
  "capsule-core",
@@ -116,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "capsule-whpx"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "capsule-core",
  "capsule-memory",

@@ -1113,6 +1113,14 @@ impl VirtualMachine {
     }
 
     /// Encola scancodes PS/2 Set 1 (teclado) en el controlador i8042, si está presente.
+    /// `true` si el guest ya ha leído las teclas y eventos anteriores.
+    pub fn ps2_output_empty(&mut self) -> bool {
+        self.devices
+            .iter_mut()
+            .find_map(|d| d.as_any_mut().downcast_mut::<I8042Ps2Controller>())
+            .is_none_or(|ps2| ps2.output_empty())
+    }
+
     pub fn inject_ps2_scancodes(&mut self, scancodes: &[u8]) {
         for dev in &mut self.devices {
             if let Some(ps2) = dev.as_any_mut().downcast_mut::<I8042Ps2Controller>() {

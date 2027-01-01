@@ -1,4 +1,4 @@
-﻿[workspace]
+[workspace]
 resolver = "2"
 members = [
     "crates/capsule-core",
@@ -16,7 +16,7 @@ members = [
 default-members = ["crates/capsule-gui"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 authors = ["CapsuleOS Team"]
 license = "MIT OR Apache-2.0"

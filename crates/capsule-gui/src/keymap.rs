@@ -111,6 +111,62 @@ pub fn host_patch() -> String {
     out
 }
 
+/// Letras que se escriben con cada tecla muerta, como parejas letra base y resultado.
+const ACCENTS: [(char, &str); 5] = [
+    ('´', "aáeéiíoóuúyýAÁEÉIÍOÓUÚYÝ"),
+    ('`', "aàeèiìoòuùAÀEÈIÌOÒUÙ"),
+    ('^', "aâeêiîoôuûAÂEÊIÎOÔUÛ"),
+    ('¨', "aäeëiïoöuüyÿAÄEËIÏOÖUÜ"),
+    ('~', "aãnñoõAÃNÑOÕ"),
+];
+
+/// Pulsar y soltar una tecla, con Shift o AltGr según la tabla.
+fn stroke(code: u8, table: usize) -> Vec<u8> {
+    let (down, up): (&[u8], &[u8]) = match table {
+        SHIFT => (&[0x2A], &[0xAA]),
+        ALTGR => (&[0xE0, 0x38], &[0xE0, 0xB8]),
+        _ => (&[], &[]),
+    };
+    [down, &[code, code | 0x80], up].concat()
+}
+
+/// Pulsaciones que escriben `text` en el guest; lo que el teclado no puede escribir se omite.
+pub fn strokes(text: &str) -> Vec<Vec<u8>> {
+    // SAFETY: sin argumentos con punteros.
+    let layout = unsafe { GetKeyboardLayout(0) };
+    let mut keys = vec![
+        (Key::Char(' '), stroke(0x39, PLAIN)),
+        (Key::Char('\n'), stroke(0x1C, PLAIN)),
+        (Key::Char('\t'), stroke(0x0F, PLAIN)),
+    ];
+    for (first, plain, _) in US {
+        for code in (first..).take(plain.len()) {
+            for table in [PLAIN, SHIFT, ALTGR] {
+                if let Some(key) = host_key(layout, code, table) {
+                    keys.push((key, stroke(code, table)));
+                }
+            }
+        }
+    }
+    let find = |key: Key| keys.iter().find(|(k, _)| *k == key).map(|(_, s)| s.clone());
+    let mut out = Vec::new();
+    for c in text.chars() {
+        if let Some(s) = find(Key::Char(c)) {
+            out.push(s);
+            continue;
+        }
+        let composed = ACCENTS.iter().find_map(|&(dead, pairs)| {
+            let pairs: Vec<char> = pairs.chars().collect();
+            let pair = pairs.chunks(2).find(|p| p[1] == c)?;
+            Some((find(Key::Dead(dead))?, find(Key::Char(pair[0]))?))
+        });
+        if let Some((dead, base)) = composed {
+            out.extend([dead, base]);
+        }
+    }
+    out
+}
+
 /// Añade `data` como fichero `name` al initramfs: el kernel admite varios cpio concatenados.
 pub fn append_file(initrd: &mut Vec<u8>, name: &str, data: &[u8]) {
     let pad = |v: &mut Vec<u8>| v.resize(v.len().next_multiple_of(4), 0);

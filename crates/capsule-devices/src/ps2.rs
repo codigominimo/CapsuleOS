@@ -1,4 +1,4 @@
-﻿use std::collections::VecDeque;
+use std::collections::VecDeque;
 
 pub const PS2_DATA_PORT: u16 = 0x60;
 pub const PS2_STATUS_PORT: u16 = 0x64; // read: status, write: command
@@ -419,6 +419,11 @@ impl I8042Ps2Controller {
 
     pub fn mouse_irq_pending(&self) -> bool {
         self.irq12
+    }
+
+    /// `true` si el guest ya ha leído todo lo encolado.
+    pub fn output_empty(&self) -> bool {
+        self.output.is_empty()
     }
 
     /// Encola scancodes de teclado (Set 1) si el escaneo esta habilitado.
