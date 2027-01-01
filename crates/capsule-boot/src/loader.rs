@@ -17,6 +17,8 @@ pub struct LinuxBootInfo {
     pub kernel_size: usize,
     pub initramfs_size: usize,
     pub cmdline: String,
+    /// Punto de entrada de 64 bits, si el kernel lo ofrece (XLF_KERNEL_64).
+    pub entry64: Option<u64>,
 }
 
 pub struct LinuxKernelLoader;
@@ -57,8 +59,13 @@ impl LinuxKernelLoader {
 
         if let Some(initramfs) = initramfs_bytes {
             if !initramfs.is_empty() {
-                // Colocar el initramfs alineado a 4KB dejando margen para el kernel
-                let initramfs_start = GuestAddress::new(0x04000000); // 64 MB
+                // Al final de la RAM (alineado a 4 KB) para que el kernel pueda descomprimirse debajo
+                let limit = match setup_header.initrd_addr_max {
+                    0 => mem.size() as u64,
+                    max => (mem.size() as u64).min(max as u64 + 1),
+                };
+                let start = limit.saturating_sub(initramfs.len() as u64) & !0xFFF;
+                let initramfs_start = GuestAddress::new(start.max(0x0100_0000));
                 if mem.is_valid_range(initramfs_start, initramfs.len()) {
                     mem.write_bytes(initramfs_start, initramfs)
                         .map_err(|e| format!("Error cargando initramfs: {}", e))?;
@@ -110,6 +117,8 @@ impl LinuxKernelLoader {
             kernel_size: kernel_code.len(),
             initramfs_size,
             cmdline: cmdline.to_string(),
+            entry64: (setup_header.version >= 0x020C && setup_header.xloadflags & 1 != 0)
+                .then(|| KERNEL_LOAD_ADDR.raw() + 0x200),
         })
     }
 }

@@ -1,5 +1,11 @@
 //! Implementación de la Máquina Virtual (VirtualMachine).
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// GDT del arranque Linux de 64 bits.
+const LINUX_GDT_ADDR: u64 = 0x500;
+
 use crate::backend::write_io_result_to_regs;
 use crate::config::{VmBackendKind, VmConfig};
 use crate::device::VirtualDevice;
@@ -415,7 +421,73 @@ impl VirtualMachine {
         regs.rbp = 0;
         self.set_regs(&regs);
 
+        // Con WHPX y un kernel de 64 bits se usa el protocolo de arranque de 64 bits.
+        if let (ExecutionBackend::Whpx(_), Some(entry64)) = (&self.exec, boot_info.entry64) {
+            // GDT: nula, sin uso, __BOOT_CS (0x10) y __BOOT_DS (0x18).
+            let gdt: [u64; 4] = [0, 0, 0x00AF_9B00_0000_FFFF, 0x00CF_9300_0000_FFFF];
+            let bytes: Vec<u8> = gdt.iter().flat_map(|e| e.to_le_bytes()).collect();
+            self.memory
+                .write_bytes(GuestAddress::new(LINUX_GDT_ADDR), &bytes)
+                .map_err(|e| VmmError::MemoryMappingFailed(e.to_string()))?;
+            regs.rip = entry64;
+            regs.rsp = 0x6FF0;
+            regs.rflags = 0x2;
+            self.set_regs(&regs);
+            if let ExecutionBackend::Whpx(p) = &mut self.exec {
+                p.enter_long_mode(boot_info.pml4_addr.raw(), LINUX_GDT_ADDR, 31)
+                    .map_err(|e| VmmError::InitializationFailed(e.to_string()))?;
+            }
+        }
+
         Ok(boot_info)
+    }
+
+    /// Vacía la salida acumulada por el puerto serie COM1.
+    pub fn take_serial_output(&mut self) -> Vec<u8> {
+        self.devices
+            .iter_mut()
+            .find_map(|d| d.as_any_mut().downcast_mut::<Uart16550>())
+            .map(|u| u.drain_output())
+            .unwrap_or_default()
+    }
+
+    /// Ejecuta una VM WHPX hasta HLT, un error o agotar el tiempo, entregando la salida serie.
+    /// Devuelve `true` si el guest se detuvo con HLT.
+    pub fn run_whpx_for(
+        &mut self,
+        timeout: Duration,
+        mut sink: impl FnMut(&[u8]),
+    ) -> Result<bool, VmmError> {
+        let canceller = match &self.exec {
+            ExecutionBackend::Whpx(p) => p.canceller(),
+            ExecutionBackend::Software(_) => return Err(VmmError::Unsupported),
+        };
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            // Sin salidas del guest, `run` no vuelve: se interrumpe periódicamente.
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(50));
+                    canceller.cancel();
+                }
+            });
+            let start = Instant::now();
+            let result = loop {
+                let step = self.step_once();
+                let out = self.take_serial_output();
+                if !out.is_empty() {
+                    sink(&out);
+                }
+                match step {
+                    Err(e) => break Err(e),
+                    Ok(Some(VcpuExit::Halt)) => break Ok(true),
+                    Ok(_) if start.elapsed() >= timeout => break Ok(false),
+                    Ok(_) => {}
+                }
+            };
+            done.store(true, Ordering::Relaxed);
+            result
+        })
     }
 
     pub fn get_regs(&mut self) -> Registers {
@@ -813,18 +885,13 @@ impl VirtualMachine {
                 } else {
                     let handled = self.io_in_handled(port);
                     let val = if handled { self.dispatch_io_in(port, access_size) } else { 0xFFFF_FFFFu32 };
-                    if let ExecutionBackend::Whpx(p) = &mut self.exec {
-                        if handled {
-                            let mut rr = whpx_to_regs(p.get_regs().map_err(|e| VmmError::VcpuError(e.to_string()))?);
+                    if let ExecutionBackend::Whpx(p) = &mut self.exec { let mut rr = whpx_to_regs(p.get_regs().map_err(|e| VmmError::VcpuError(e.to_string()))?);
                             write_io_result_to_regs(&mut rr, access_size, val);
                             if instruction_len > 0 {
                                 rr.rip = rr.rip.wrapping_add(instruction_len as u64);
                             }
                             p.set_regs(&regs_to_whpx(&rr)).map_err(|e| VmmError::VcpuError(e.to_string()))?;
-                        } else if instruction_len > 0 {
-                            let _ = p.advance_rip(instruction_len as u64);
                         }
-                    }
                     self.tick_platform();
                     if handled { return Ok(None); } else { return Ok(Some(VcpuExit::IoIn { port, size: access_size })); }
                 }

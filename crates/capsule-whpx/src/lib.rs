@@ -54,98 +54,93 @@ type Hresult = i32;
 type Handle = isize;
 const S_OK: Hresult = 0;
 
-const WHV_PARTITION_PROPERTY_CODE_PROCESSOR_COUNT: u32 = 0x00001001;
+// Valores tomados de WinHvPlatformDefs.h (Windows SDK).
+const WHV_PARTITION_PROPERTY_CODE_PROCESSOR_COUNT: u32 = 0x0000_1FFF;
 const WHV_MAP_GPA_RANGE_FLAG_READ: u32 = 0x1;
 const WHV_MAP_GPA_RANGE_FLAG_WRITE: u32 = 0x2;
 const WHV_MAP_GPA_RANGE_FLAG_EXECUTE: u32 = 0x4;
 
-const WHV_RUN_VP_EXIT_REASON_NONE: u32 = 0x00000000;
-const WHV_RUN_VP_EXIT_REASON_MEMORY_ACCESS: u32 = 0x00001000;
-const WHV_RUN_VP_EXIT_REASON_X64_IO_PORT_ACCESS: u32 = 0x00002002;
-const WHV_RUN_VP_EXIT_REASON_X64_HALT: u32 = 0x0000200C;
-const WHV_RUN_VP_EXIT_REASON_CANCELED: u32 = 0x00002001;
-const WHV_RUN_VP_EXIT_REASON_X64_INTERRUPT_WINDOW: u32 = 0x00002007;
-const WHV_RUN_VP_EXIT_REASON_EXCEPTION: u32 = 0x00002003;
-const WHV_RUN_VP_EXIT_REASON_UNRECOVERABLE_EXCEPTION: u32 = 0x00002004;
-const WHV_RUN_VP_EXIT_REASON_INVALID_VP_REGISTER_VALUE: u32 = 0x00002005;
-const WHV_RUN_VP_EXIT_REASON_UNSUPPORTED_FEATURE: u32 = 0x00002006;
+const EXIT_NONE: u32 = 0x0000_0000;
+const EXIT_MEMORY_ACCESS: u32 = 0x0000_0001;
+const EXIT_IO_PORT_ACCESS: u32 = 0x0000_0002;
+const EXIT_UNRECOVERABLE_EXCEPTION: u32 = 0x0000_0004;
+const EXIT_INVALID_VP_REGISTER_VALUE: u32 = 0x0000_0005;
+const EXIT_UNSUPPORTED_FEATURE: u32 = 0x0000_0006;
+const EXIT_INTERRUPT_WINDOW: u32 = 0x0000_0007;
+const EXIT_HALT: u32 = 0x0000_0008;
+const EXIT_EXCEPTION: u32 = 0x0000_1002;
+const EXIT_CANCELED: u32 = 0x0000_2001;
+
+// Desplazamientos dentro de WHV_RUN_VP_EXIT_CONTEXT: motivo (8 bytes),
+// WHV_VP_EXIT_CONTEXT (40 bytes) y a partir de 48 el contexto específico.
+const OFF_INSTRUCTION_LENGTH: usize = 10;
+const OFF_RIP: usize = 32;
+const OFF_IO_ACCESS_INFO: usize = 68;
+const OFF_IO_PORT: usize = 72;
+const OFF_IO_RAX: usize = 80;
+const OFF_MEM_GPA: usize = 72;
 
 #[repr(u32)]
 #[derive(Clone, Copy)]
 enum RegName {
-    Rax=0x00020000,Rcx,Rdx,Rbx,Rsp,Rbp,Rsi,Rdi,R8,R9,R10,R11,R12,R13,R14,R15,Rip,Rflags,
-    Es=0x00020012,Cs,Ss,Ds,Fs,Gs,
-    Cr0=0x00020020, Cr2=0x00020021, Cr3=0x00020022, Cr4=0x00020023, Efer=0x00020027,
+    Rax = 0x00, Rcx, Rdx, Rbx, Rsp, Rbp, Rsi, Rdi, R8, R9, R10, R11, R12, R13, R14, R15,
+    Rip = 0x10, Rflags,
+    Es = 0x12, Cs, Ss, Ds, Fs, Gs,
+    Gdtr = 0x1B,
+    Cr0 = 0x1C, Cr2, Cr3, Cr4,
+    Efer = 0x2001,
 }
 
-#[repr(C)]
+#[repr(C, align(16))]
 #[derive(Clone, Copy)]
-union RegVal { reg64: u64, reg128: [u8;16], segment: SegmentReg }
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct SegmentReg { base: u64, limit: u32, selector: u16, attributes: u16 }
-
-// We'll use a byte buffer for run exit context and parse known offsets/fields carefully.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct RunExitHeader {
-    exit_reason: u32,
-    _reserved: u32,
-    // VP context follows (large). We'll access payload at fixed offsets based on common layout.
+union RegVal {
+    reg64: u64,
+    reg128: [u8; 16],
+    segment: SegmentReg,
+    table: TableReg,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct IoPortAccessCtx {
-    // According to WHV_X64_IO_PORT_ACCESS_CONTEXT
-    // uint8_t InstructionByteCount; uint8_t Reserved[3]; uint8_t InstructionBytes[16];
-    // WHV_X64_IO_PORT_ACCESS_INFO AccessInfo; uint16_t PortNumber; uint16_t Reserved2[3];
-    // UINT64 Rax; UINT64 InstructionCount (in newer?) / sometimes RcX,Rsi,Rdi,Rip,Rflags follow
-    instruction_byte_count: u8,
-    _rsv: [u8; 3],
-    _instr: [u8; 16],
-    access_info: u32,
-    port_number: u16,
-    _rsv2: [u8; 6],
-    rax: u64,
+struct SegmentReg {
+    base: u64,
+    limit: u32,
+    selector: u16,
+    attributes: u16,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct MemAccessCtx {
-    _instruction_byte_count: u8,
-    _rsv: [u8; 3],
-    _instr: [u8; 16],
-    _access_info: u32,
-    _rsv2: u32,
-    gpa: u64,
-    _gva: u64,
+struct TableReg {
+    _pad: [u16; 3],
+    limit: u16,
+    base: u64,
 }
 
+/// WHV_INTERRUPT_CONTROL: tipo/modo (0 = fija, física, por flanco), destino y vector.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct InterruptControl {
-    // WHV_INTERRUPT_CONTROL - simplified as u64 bitfield for common layout
-    // Type: bits 0-7, DestinationMode:8-9, TriggerMode:10, Reserved:11, Destination:32 bits at 32, Vector:32 at 64, Reserved
-    // In Windows headers this is a UINT64 bitfield; we'll model as two u64s in the common 16-byte form.
-    type_vector_dest: u64,
-    destination_mode_flags: u64,
+    flags: u64,
+    destination: u32,
+    vector: u32,
+}
+type CancelRunFn = unsafe extern "system" fn(Handle, u32, u32) -> Hresult;
+
+/// Interrumpe desde otro hilo una ejecucion en curso. No debe sobrevivir a su particion.
+pub struct WhpxCanceller {
+    cancel: CancelRunFn,
+    partition: Handle,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct ExceptionCtx {
-    instruction_byte_count: u8,
-    _rsv: [u8; 3],
-    _instr: [u8; 16],
-    _exception_type: u32,
-    error_code_valid: u8,
-    _rsv2: [u8; 3],
-    error_code: u32,
-    _exception_parameter: u64,
+impl WhpxCanceller {
+    pub fn cancel(&self) {
+        unsafe { (self.cancel)(self.partition, 0, 0) };
+    }
 }
 
 struct Api {
+    cancel_run: CancelRunFn,
     _lib: windows_sys::Win32::Foundation::HMODULE,
     create_partition: unsafe extern "system" fn(*mut Handle) -> Hresult,
     setup_partition: unsafe extern "system" fn(Handle) -> Hresult,
@@ -176,6 +171,7 @@ impl Api {
         }
         Ok(Self {
             _lib: lib,
+            cancel_run: gp(lib, b"WHvCancelRunVirtualProcessor\0")?,
             create_partition: gp(lib, b"WHvCreatePartition\0")?,
             setup_partition: gp(lib, b"WHvSetupPartition\0")?,
             delete_partition: gp(lib, b"WHvDeletePartition\0")?,
@@ -221,17 +217,13 @@ impl WhpxPartition {
             if hr != S_OK { return Err(WhpxError::CallFailed("WHvCreatePartition", hr)); }
 
             let count: u32 = 1;
-            // Property code values differ across SDK/header revisions; try known candidates.
-            let mut prop_ok = false;
-            for code in [0x0000_0001u32, 0x0000_000Bu32, WHV_PARTITION_PROPERTY_CODE_PROCESSOR_COUNT] {
-                let hr = (api.set_partition_property)(partition, code, &count as *const _ as *const c_void, std::mem::size_of::<u32>() as u32);
-                if hr == S_OK { prop_ok = true; break; }
-            }
-            // As a fallback, continue if unset: some hosts default to 1 vCPU.
-            if !prop_ok {
-                // keep going; setup may still succeed on platforms where default processor count is valid
-            }
-
+            let hr = (api.set_partition_property)(
+                partition,
+                WHV_PARTITION_PROPERTY_CODE_PROCESSOR_COUNT,
+                &count as *const _ as *const c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+            if hr != S_OK { let _=(api.delete_partition)(partition); return Err(WhpxError::CallFailed("WHvSetPartitionProperty", hr)); }
             let hr = (api.setup_partition)(partition);
             if hr != S_OK { let _=(api.delete_partition)(partition); return Err(WhpxError::CallFailed("WHvSetupPartition", hr)); }
 
@@ -274,7 +266,7 @@ impl WhpxPartition {
             g(RegName::Rsi,0),g(RegName::Rdi,0),g(RegName::Rbp,0),g(RegName::Rsp,0),
             g(RegName::R8,0),g(RegName::R9,0),g(RegName::R10,0),g(RegName::R11,0),
             g(RegName::R12,0),g(RegName::R13,0),g(RegName::R14,0),g(RegName::R15,0),
-            g(RegName::Cr0,0),g(RegName::Cr2,0),g(RegName::Cr3,0),g(RegName::Cr4,0),g(RegName::Efer,0),
+            g(RegName::Cr0,0x10),g(RegName::Cr2,0),g(RegName::Cr3,0),g(RegName::Cr4,0),g(RegName::Efer,0),
             s(RegName::Cs, code_seg), s(RegName::Ds, data_seg), s(RegName::Es, data_seg),
             s(RegName::Ss, data_seg), s(RegName::Fs, data_seg), s(RegName::Gs, data_seg),
         ]);
@@ -295,6 +287,27 @@ impl WhpxPartition {
                 rip: vals[16].reg64, rflags: vals[17].reg64,
             })
         }
+    }
+
+    /// Pone el vCPU en modo largo de 64 bits con paginación activa, segmentos planos
+    /// (CS=0x10, DS=0x18) y la GDT indicada. Las tablas y la GDT ya deben estar en memoria guest.
+    pub fn enter_long_mode(&mut self, pml4: u64, gdt_base: u64, gdt_limit: u16) -> Result<(), WhpxError> {
+        const CR0_PE_MP_ET_NE_WP_AM_PG: u64 = 0x8005_0033;
+        const CR4_PAE: u64 = 0x20;
+        const EFER_LME_LMA: u64 = 0x500;
+        let code = SegmentReg { base: 0, limit: 0xFFFF_FFFF, selector: 0x10, attributes: 0xA09B };
+        let data = SegmentReg { base: 0, limit: 0xFFFF_FFFF, selector: 0x18, attributes: 0xC093 };
+        let g = |r: RegName, v: u64| (r as u32, RegVal { reg64: v });
+        let s = |r: RegName, v: SegmentReg| (r as u32, RegVal { segment: v });
+        let gdtr = TableReg { _pad: [0; 3], limit: gdt_limit, base: gdt_base };
+        let pairs = [
+            g(RegName::Cr3, pml4), g(RegName::Cr4, CR4_PAE), g(RegName::Efer, EFER_LME_LMA),
+            g(RegName::Cr0, CR0_PE_MP_ET_NE_WP_AM_PG),
+            (RegName::Gdtr as u32, RegVal { table: gdtr }),
+            s(RegName::Cs, code), s(RegName::Ds, data), s(RegName::Es, data),
+            s(RegName::Ss, data), s(RegName::Fs, data), s(RegName::Gs, data),
+        ];
+        unsafe { self.set_reg_vals(&pairs) }
     }
 
     pub fn set_regs(&mut self, r: &WhpxRegs) -> Result<(), WhpxError> {
@@ -320,6 +333,10 @@ impl WhpxPartition {
         self.set_regs(&r)
     }
 
+    pub fn canceller(&self) -> WhpxCanceller {
+        WhpxCanceller { cancel: self.api.cancel_run, partition: self.partition }
+    }
+
     pub fn request_interrupt_supported(&self) -> bool { self.api.request_interrupt.is_some() }
 
     /// Best-effort interrupt injection for WHPX. Returns Ok(true) if API exists and call succeeded.
@@ -327,10 +344,7 @@ impl WhpxPartition {
     pub fn request_interrupt(&mut self, vector: u8) -> Result<bool, WhpxError> {
         let Some(req) = self.api.request_interrupt else { return Ok(false); };
         unsafe {
-            // WHV_INTERRUPT_CONTROL: Type (Fixed=0) in low bits, Vector at bits 32..39 in common layout.
-            let mut ctrl = InterruptControl::default();
-            ctrl.type_vector_dest = (vector as u64) << 32; // Type=0 (fixed), Destination=0
-            ctrl.destination_mode_flags = 0;
+            let ctrl = InterruptControl { flags: 0, destination: 0, vector: vector as u32 };
             let hr = req(self.partition, &ctrl, std::mem::size_of::<InterruptControl>() as u32);
             if hr == S_OK {
                 self.interrupt_window_requested = false;
@@ -350,70 +364,55 @@ impl WhpxPartition {
     pub fn interrupt_window_requested(&self) -> bool { self.interrupt_window_requested }
 
     pub fn run(&mut self) -> Result<WhpxRunExit, WhpxError> {
-        unsafe {
-            // WHV_RUN_VP_EXIT_CONTEXT is fairly large (~4KB+ in newer SDKs). Allocate ample buffer.
-            let mut buf = vec![0u8; 4096];
-            let hr = (self.api.run_vp)(self.partition, self.vcpu_id, buf.as_mut_ptr() as *mut c_void, buf.len() as u32);
-            if hr != S_OK { return Err(WhpxError::CallFailed("WHvRunVirtualProcessor", hr)); }
-            let hdr = &*(buf.as_ptr() as *const RunExitHeader);
-            let reason = hdr.exit_reason;
-            // Payload offset: ExitReason(4)+Reserved(4)+VpContext. VpContext size varies by header version; common x64 is 40 bytes in older, larger in newer.
-            // But WHV_RUN_VP_EXIT_CONTEXT layout: { WHV_RUN_VP_EXIT_REASON ExitReason; UINT32 Reserved; WHV_VP_EXIT_CONTEXT VpContext; union { ... } }
-            // WHV_VP_EXIT_CONTEXT: { WHV_X64_VP_EXECUTION_STATE ExecutionState (UINT64 via bitfield/union represented as u16+u16+u32 in some, but often 8 bytes), [context regs?] ... }
-            // This is fragile to guess. However, for IO port and memory access we can scan for plausible payload by also trying common offsets.
-            Ok(match reason {
-                WHV_RUN_VP_EXIT_REASON_NONE => WhpxRunExit::Interrupted,
-                WHV_RUN_VP_EXIT_REASON_X64_HALT => WhpxRunExit::Halted,
-                WHV_RUN_VP_EXIT_REASON_CANCELED => WhpxRunExit::Canceled,
-                WHV_RUN_VP_EXIT_REASON_X64_IO_PORT_ACCESS => {
-                    // Try a few likely payload offsets (after header+vpcontext)
-                    let mut found: Option<WhpxRunExit> = None;
-                    for off in [40usize, 48, 56, 64, 72, 80, 96, 128, 136, 144, 152, 160] {
-                        if off + std::mem::size_of::<IoPortAccessCtx>() > buf.len() { continue; }
-                        let io = &*(buf.as_ptr().add(off) as *const IoPortAccessCtx);
-                        let size = ((io.access_info >> 1) & 0x7) as u8;
-                        let port = io.port_number;
-                        // heuristic: access size 1/2/4 and instruction byte count reasonable
-                        if matches!(size, 1|2|4) && io.instruction_byte_count <= 15 {
-                            let is_write = (io.access_info & 1) != 0;
-                            found = Some(WhpxRunExit::IoPort { port, access_size: size, is_write, rax: io.rax, instruction_len: io.instruction_byte_count });
-                            break;
-                        }
-                    }
-                    found.unwrap_or_else(|| WhpxRunExit::Unsupported("IO port access (no se pudo decodificar contexto de salida)".into()))
-                }
-                WHV_RUN_VP_EXIT_REASON_MEMORY_ACCESS => {
-                    let mut gpa = 0u64;
-                    for off in [40usize, 48, 56, 64, 72, 80, 96, 128, 136, 144, 152, 160] {
-                        if off + std::mem::size_of::<MemAccessCtx>() > buf.len() { continue; }
-                        let mm = &*(buf.as_ptr().add(off) as *const MemAccessCtx);
-                        if mm.gpa < self.mem_size || mm.gpa != 0 { gpa = mm.gpa; break; }
-                    }
-                    WhpxRunExit::MemoryAccess { gpa }
-                }
-                WHV_RUN_VP_EXIT_REASON_X64_INTERRUPT_WINDOW => WhpxRunExit::Interrupted,
-                WHV_RUN_VP_EXIT_REASON_UNSUPPORTED_FEATURE => WhpxRunExit::Unsupported("unsupported feature".into()),
-                WHV_RUN_VP_EXIT_REASON_INVALID_VP_REGISTER_VALUE => WhpxRunExit::Unsupported("invalid vp register value".into()),
-                WHV_RUN_VP_EXIT_REASON_EXCEPTION => {
-                    let mut info = "exception".to_string();
-                    for off in [40usize, 48, 56, 64, 72, 80, 96, 128, 136, 144, 152, 160] {
-                        if off + std::mem::size_of::<ExceptionCtx>() > buf.len() { continue; }
-                        let ex = &*(buf.as_ptr().add(off) as *const ExceptionCtx);
-                        if ex.instruction_byte_count <= 15 {
-                            let err = if ex.error_code_valid != 0 { Some(ex.error_code) } else { None };
-                            info = format!("exception type={} err={err:?} instr_len={}", ex._exception_type, ex.instruction_byte_count);
-                            break;
-                        }
-                    }
-                    WhpxRunExit::Unsupported(info)
-                }
-                WHV_RUN_VP_EXIT_REASON_UNRECOVERABLE_EXCEPTION => WhpxRunExit::Failed("unrecoverable exception".into()),
-                other => WhpxRunExit::Unsupported(format!("exit reason 0x{other:08X}")),
-            })
+        // Holgado y alineado a 8: WHV_RUN_VP_EXIT_CONTEXT ocupa menos de 256 bytes en x64.
+        let mut raw = [0u64; 64];
+        let size = std::mem::size_of_val(&raw) as u32;
+        let hr = unsafe { (self.api.run_vp)(self.partition, self.vcpu_id, raw.as_mut_ptr() as *mut c_void, size) };
+        if hr != S_OK { return Err(WhpxError::CallFailed("WHvRunVirtualProcessor", hr)); }
+        let mut buf = [0u8; 512];
+        for (chunk, word) in buf.chunks_exact_mut(8).zip(raw) {
+            chunk.copy_from_slice(&word.to_le_bytes());
         }
+        Ok(decode_exit(&buf))
     }
 }
 
+fn read_u32(buf: &[u8], off: usize) -> u32 {
+    let mut b = [0u8; 4];
+    b.copy_from_slice(&buf[off..off + 4]);
+    u32::from_le_bytes(b)
+}
+
+fn read_u64(buf: &[u8], off: usize) -> u64 {
+    let mut b = [0u8; 8];
+    b.copy_from_slice(&buf[off..off + 8]);
+    u64::from_le_bytes(b)
+}
+
+fn decode_exit(buf: &[u8; 512]) -> WhpxRunExit {
+    let rip = read_u64(buf, OFF_RIP);
+    match read_u32(buf, 0) {
+        EXIT_NONE | EXIT_INTERRUPT_WINDOW => WhpxRunExit::Interrupted,
+        EXIT_HALT => WhpxRunExit::Halted,
+        EXIT_CANCELED => WhpxRunExit::Canceled,
+        EXIT_IO_PORT_ACCESS => {
+            let info = read_u32(buf, OFF_IO_ACCESS_INFO);
+            WhpxRunExit::IoPort {
+                port: read_u32(buf, OFF_IO_PORT) as u16,
+                access_size: ((info >> 1) & 0x7) as u8,
+                is_write: info & 1 != 0,
+                rax: read_u64(buf, OFF_IO_RAX),
+                instruction_len: buf[OFF_INSTRUCTION_LENGTH] & 0x0F,
+            }
+        }
+        EXIT_MEMORY_ACCESS => WhpxRunExit::MemoryAccess { gpa: read_u64(buf, OFF_MEM_GPA) },
+        EXIT_UNSUPPORTED_FEATURE => WhpxRunExit::Unsupported(format!("unsupported feature en RIP 0x{rip:X}")),
+        EXIT_INVALID_VP_REGISTER_VALUE => WhpxRunExit::Unsupported(format!("invalid vp register value en RIP 0x{rip:X}")),
+        EXIT_EXCEPTION => WhpxRunExit::Unsupported(format!("exception en RIP 0x{rip:X}")),
+        EXIT_UNRECOVERABLE_EXCEPTION => WhpxRunExit::Failed(format!("unrecoverable exception en RIP 0x{rip:X}")),
+        other => WhpxRunExit::Unsupported(format!("exit reason 0x{other:08X} en RIP 0x{rip:X}")),
+    }
+}
 impl Drop for WhpxPartition {
     fn drop(&mut self) {
         unsafe {

@@ -27,7 +27,7 @@ La idea: descargas `Alpine.exe`, haces doble clic y se abre una ventana con Alpi
 |---|---|
 | Ventana de diagnóstico del equipo (Windows, CPU, memoria, WHPX) | Funciona |
 | CPU x86-64 emulada | Parcial: un subconjunto de instrucciones |
-| Aceleración por hardware (WHPX) | Básica: ejecuta programas de ejemplo |
+| Aceleración por hardware (WHPX) | Un kernel Linux de 64 bits inicia y escribe por el puerto serie; se detiene al calibrar los temporizadores, sin llegar a una consola |
 | Discos RAW y VHD, con cambios guardados aparte (copy-on-write) | Funciona en las pruebas |
 | Dispositivos virtuales (puerto serie, disco IDE, PCI, teclado, ratón) | Versiones básicas |
 | Red (virtio-net con NAT) | Básica: ARP, DHCP, ping a la puerta de enlace y UDP. Sin TCP |
@@ -70,6 +70,7 @@ Otras pruebas, cada una sobre una parte del sistema:
 | `test-framebuffer` | Vídeo |
 | `test-input` | Teclado y ratón |
 | `test-whpx` | Aceleración por hardware |
+| `boot-linux <kernel>` | Inicia un kernel Linux de 64 bits con WHPX y muestra su consola serie |
 | `test-firmware`, `test-cdrom` | Arranque desde disco o CD |
 | `test-bundle`, `test-capsule-build` | Empaquetado en `.exe` |
 

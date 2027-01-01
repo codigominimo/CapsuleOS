@@ -11,7 +11,7 @@ Prioridad: **arrancar un Linux real con WHPX** y dejar SeaBIOS para después. Co
 | Fase | Qué se hace | Terminada cuando |
 |---|---|---|
 | **0. Ordenar la base** | Arreglar `cargo clippy`, añadir pruebas automáticas en GitHub, dividir `capsule-cpu/src/lib.rs` y corregir las contradicciones de la documentación | Pruebas y clippy pasan en cada push |
-| **1. Modo de 64 bits en WHPX** | Preparar el estado inicial (paginación, modo largo) y la carga del kernel | Un kernel real imprime sus primeras líneas por el puerto serie |
+| **1. Modo de 64 bits en WHPX** (hecha) | Preparar el estado inicial (paginación, modo largo) y la carga del kernel | Un kernel real imprime sus primeras líneas por el puerto serie |
 | **2. Linux hasta la consola** | Interrupciones, temporizadores, APIC y MMIO | Se llega a una shell de BusyBox y se puede escribir en ella |
 | **3. Alpine con disco** | Disco `virtio-blk` con copy-on-write | Alpine arranca y los cambios siguen ahí al reiniciar |
 | **4. La primera cápsula** | Arrancar desde los datos incluidos en el `.exe` | Doble clic en `Alpine.exe` abre Alpine; se publica la versión 0.1 |

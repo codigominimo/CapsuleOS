@@ -1469,6 +1469,43 @@ fn run_test_studio() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Arranca un kernel Linux de 64 bits con WHPX y muestra su consola serie.
+fn run_boot_linux(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let path = args.first().ok_or("uso: capsule boot-linux <kernel> [initrd|-] [cmdline]")?;
+    let kernel = std::fs::read(path)?;
+    let initrd = match args.get(1).filter(|a| a.as_str() != "-") {
+        Some(p) => Some(std::fs::read(p)?),
+        None => None,
+    };
+    let cmdline = args.get(2).map(String::as_str).unwrap_or(
+        "console=ttyS0 earlyprintk=serial,ttyS0,115200 nokaslr nolapic noapic",
+    );
+    let config = VmConfig {
+        name: "boot-linux".to_string(),
+        vcpu_count: 1,
+        memory_size: ByteSize::from_mib(512),
+        backend: capsule_vmm::VmBackendKind::Whpx,
+        firmware_bios_path: None,
+        firmware_uefi_path: None,
+        linux_kernel_path: None,
+        linux_initrd_path: None,
+        linux_cmdline: None,
+    };
+    let mut vm = VirtualMachine::new_whpx(config)?;
+    let info = vm.load_linux(&kernel, cmdline, initrd.as_deref())?;
+    if info.entry64.is_none() {
+        return Err("el kernel no ofrece punto de entrada de 64 bits".into());
+    }
+    let halted = vm.run_whpx_for(std::time::Duration::from_secs(20), |bytes| {
+        use std::io::Write;
+        let mut out = std::io::stdout();
+        let _ = out.write_all(bytes);
+        let _ = out.flush();
+    })?;
+    println!("\n[capsule] {}", if halted { "el guest ejecutó HLT" } else { "tiempo agotado (20 s)" });
+    Ok(())
+}
+
 fn run_test_whpx() -> Result<(), Box<dyn std::error::Error>> {
     println!("==================================================");
     println!("   Prueba de Backend WHPX (Hito M11)            ");
@@ -3216,6 +3253,14 @@ fn main() {
     if args.iter().any(|arg| arg == "test-input" || arg == "--test-input") {
         if let Err(e) = run_test_input() {
             eprintln!("Error en test-input: {}", e);
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    if let Some(pos) = args.iter().position(|arg| arg == "boot-linux") {
+        if let Err(e) = run_boot_linux(&args[pos + 1..]) {
+            eprintln!("Error en boot-linux: {}", e);
             std::process::exit(1);
         }
         return;

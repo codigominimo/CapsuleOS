@@ -613,3 +613,47 @@ fn test_vm_ide_pio_multisector_read_write_via_guest() {
 
 
 
+
+#[test]
+fn test_whpx_boots_64bit_kernel_entry() {
+    // bzImage sintético con entrada de 64 bits en +0x200 del código protegido.
+    let mut image = vec![0u8; 0x1000];
+    image[0x1F1] = 1; // setup_sects
+    image[0x201] = 0x6A; // fin del encabezado
+    image[0x202..0x206].copy_from_slice(b"HdrS");
+    image[0x206..0x208].copy_from_slice(&0x020Fu16.to_le_bytes());
+    image[0x214..0x218].copy_from_slice(&0x0010_0000u32.to_le_bytes());
+    image[0x236] = 1; // XLF_KERNEL_64
+    let code = [
+        0x66, 0xBA, 0xF8, 0x03, // mov dx, 0x3F8
+        0xB0, b'K', 0xEE, // out dx, al
+        0x48, 0xB8, 0, 0, 0, 0, 1, 0, 0, 0, // mov rax, 1 << 32
+        0x48, 0xC1, 0xE8, 0x20, // shr rax, 32
+        0x04, b'0', 0xEE, // add al, '0' ; out dx, al
+        0xF4, // hlt
+    ];
+    let entry = 2 * 512 + 0x200;
+    image[entry..entry + code.len()].copy_from_slice(&code);
+
+    let config = VmConfig {
+        name: "Whpx64".to_string(),
+        vcpu_count: 1,
+        memory_size: ByteSize::from_mib(32),
+        backend: capsule_vmm::VmBackendKind::Whpx,
+        firmware_bios_path: None,
+        firmware_uefi_path: None,
+        linux_kernel_path: None,
+        linux_initrd_path: None,
+        linux_cmdline: None,
+    };
+    let mut vm = match VirtualMachine::new_whpx(config) {
+        Ok(vm) => vm,
+        Err(e) => return eprintln!("SKIP: WHPX no disponible: {e}"),
+    };
+    vm.load_linux(&image, "console=ttyS0", None).unwrap();
+    let mut serial = Vec::new();
+    let halted = vm
+        .run_whpx_for(std::time::Duration::from_secs(5), |b| serial.extend_from_slice(b))
+        .unwrap();
+    assert_eq!((halted, serial.as_slice()), (true, b"K1".as_slice()));
+}

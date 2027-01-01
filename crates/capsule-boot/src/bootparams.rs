@@ -58,6 +58,8 @@ pub struct SetupHeader {
     pub pref_address: u64,
     pub init_size: u32,
     pub handover_offset: u32,
+    /// Bytes originales del encabezado (desde 0x1F1), que se copian tal cual a la zero page.
+    pub raw: Vec<u8>,
 }
 
 impl SetupHeader {
@@ -78,7 +80,10 @@ impl SetupHeader {
         let setup_sects_raw = kernel_bytes[0x1F1];
         let setup_sects = if setup_sects_raw == 0 { 4 } else { setup_sects_raw };
 
+        // El encabezado termina en 0x202 + el desplazamiento del salto en 0x201.
+        let end = (0x202 + kernel_bytes[0x201] as usize).clamp(0x268, 0x290).min(kernel_bytes.len());
         let header = Self {
+            raw: kernel_bytes[0x1F1..end].to_vec(),
             setup_sects,
             root_flags: u16::from_le_bytes(kernel_bytes[0x1F2..0x1F4].try_into().unwrap()),
             syssize: u32::from_le_bytes(kernel_bytes[0x1F4..0x1F8].try_into().unwrap()),
@@ -162,6 +167,7 @@ impl BootParams {
         let mut page = [0u8; 4096];
 
         // 1. Copiar y configurar SetupHeader (offset 0x1F1 a 0x290)
+        page[0x1F1..0x1F1 + self.setup_header.raw.len()].copy_from_slice(&self.setup_header.raw);
         page[0x1F1] = self.setup_header.setup_sects;
         page[0x202..0x206].copy_from_slice(&HDRS_MAGIC.to_le_bytes());
         page[0x206..0x208].copy_from_slice(&self.setup_header.version.to_le_bytes());
