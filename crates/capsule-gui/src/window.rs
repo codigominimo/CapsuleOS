@@ -1,6 +1,6 @@
 //! Ventana con la pantalla de la máquina: pinta el framebuffer del guest y le pasa el teclado.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -30,6 +30,7 @@ struct State {
 
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+    static LEFT_CTRL: Cell<bool> = const { Cell::new(false) };
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -144,7 +145,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             let code = (lparam >> 16) as u8;
             let released = matches!(msg, WM_KEYUP | WM_SYSKEYUP);
             let mut bytes = Vec::with_capacity(2);
-            if lparam & (1 << 24) != 0 {
+            let extended = lparam & (1 << 24) != 0;
+            // AltGr llega como un Ctrl izquierdo falso seguido de Alt derecho: se suelta ese Ctrl.
+            if extended && code == 0x38 && !released && LEFT_CTRL.get() {
+                bytes.push(0x9D);
+            }
+            if !extended && code == 0x1D {
+                LEFT_CTRL.set(!released);
+            }
+            if extended {
                 bytes.push(0xE0);
             }
             bytes.push(if released { code | 0x80 } else { code });

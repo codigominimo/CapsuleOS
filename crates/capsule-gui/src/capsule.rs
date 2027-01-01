@@ -140,7 +140,15 @@ fn run_linux(
         cmdline.push_str(WINDOW_CMDLINE);
         vm.enable_framebuffer(SCREEN.0, SCREEN.1)
     });
-    let info = vm.load_linux(kernel, &cmdline, initrd)?;
+    // Con ventana, Linux interpreta las teclas: se le pasa la distribución de Windows.
+    let initrd = initrd.map(|initrd| {
+        let mut initrd = initrd.to_vec();
+        if window {
+            crate::keymap::append_file(&mut initrd, "keymap", crate::keymap::host_patch().as_bytes());
+        }
+        initrd
+    });
+    let info = vm.load_linux(kernel, &cmdline, initrd.as_deref())?;
     if info.entry64.is_none() {
         return Err("el kernel no ofrece punto de entrada de 64 bits".into());
     }

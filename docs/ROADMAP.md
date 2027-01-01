@@ -15,7 +15,7 @@ Prioridad: **arrancar un Linux real con WHPX** y dejar SeaBIOS para después. Co
 | **2. Linux hasta la consola** (hecha) | Interrupciones, temporizadores, APIC y MMIO | Se llega a una shell de BusyBox y se puede escribir en ella |
 | **3. Alpine con disco** (hecha) | Disco `virtio-blk` con copy-on-write | Alpine arranca y los cambios siguen ahí al reiniciar |
 | **4. La primera cápsula** (hecha) | Arrancar desde los datos incluidos en el `.exe` | Doble clic en `Alpine.exe` abre Alpine; se publica la versión 0.1 ([v0.1.0](https://github.com/codigominimo/CapsuleOS/releases/tag/v0.1.0), solo con `capsule.exe`: `Alpine.exe` se crea con `pack`) |
-| **5. Usable a diario** (red y ventana de texto hechas; faltan la distribución del teclado y abrir la ventana por defecto) | Red con TCP y mejor vídeo y teclado | Se pueden instalar paquetes desde Alpine |
+| **5. Usable a diario** (red y ventana de texto hechas; falta abrir la ventana por defecto) | Red con TCP y mejor vídeo y teclado | Se pueden instalar paquetes desde Alpine |
 | **6. Ampliar** | BIOS/UEFI, más sistemas y completar el emulador anterior al de 64 bits (`PUSH`/`POP` en 64 bits, `INC`/`DEC`, interrupciones en modo real) | Cada sistema se marca como soportado solo con una prueba que lo arranque |
 
 ---

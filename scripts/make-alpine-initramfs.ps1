@@ -97,6 +97,9 @@ fi
 
 # Se copia en cada arranque para que los discos ya instalados reciban los cambios.
 $bb cp /capsule-init /newroot/sbin/capsule-init
+# /keymap lo añade CapsuleOS al arrancar, según el teclado de Windows.
+$bb rm -f /newroot/etc/capsule.keymap
+[ -f /keymap ] && $bb cp /keymap /newroot/etc/capsule.keymap
 $bb umount /dev /proc /sys
 exec $bb switch_root /newroot /sbin/capsule-init
 '@
@@ -117,6 +120,12 @@ tty=ttyS0
 # Si la máquina tiene pantalla (capsule --window), la sesión va en ella.
 if grep -q 'console=tty0' /proc/cmdline; then
     tty=tty1
+    if [ -s /etc/capsule.keymap ] && dumpkmap </dev/tty1 >/tmp/keymap; then
+        while read -r offset low high; do
+            printf "\\$low\\$high" | dd of=/tmp/keymap bs=1 seek=$offset conv=notrunc 2>/dev/null
+        done </etc/capsule.keymap
+        loadkmap </tmp/keymap || echo "capsule: no se pudo cargar el teclado"
+    fi
 fi
 while true; do
     if [ $tty = tty1 ]; then
