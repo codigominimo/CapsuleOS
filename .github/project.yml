@@ -11,5 +11,5 @@ goals:
   - Compartir entornos ya preparados para clase, pruebas o demostraciones
   - Probar cosas en un entorno aislado conservando intacto el disco original
 roadmap:
-  current: "Fase 3: arrancar Alpine desde un disco virtual"
-  next: "Fase 4: la primera cápsula, arrancar un sistema desde el .exe"
+  current: "Fase 4: la primera cápsula, arrancar un sistema desde el .exe"
+  next: "Fase 5: red TCP y vídeo"

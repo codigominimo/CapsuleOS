@@ -27,14 +27,14 @@ La idea: descargas `Alpine.exe`, haces doble clic y se abre una ventana con Alpi
 |---|---|
 | Ventana de diagnóstico del equipo (Windows, CPU, memoria, WHPX) | Funciona |
 | CPU x86-64 emulada | Parcial: un subconjunto de instrucciones |
-| Aceleración por hardware (WHPX) | Un kernel Linux de 64 bits llega a una consola BusyBox por el puerto serie. Sin disco ni red todavía |
+| Aceleración por hardware (WHPX) | Alpine Linux arranca desde un disco virtual, con consola por el puerto serie, y conserva los cambios |
 | Discos RAW y VHD, con cambios guardados aparte (copy-on-write) | Funciona en las pruebas |
 | Dispositivos virtuales (puerto serie, disco IDE, PCI, teclado, ratón) | Versiones básicas |
 | Red (virtio-net con NAT) | Básica: ARP, DHCP, ping a la puerta de enlace y UDP. Sin TCP |
 | Vídeo | Framebuffer básico |
 | Firmware BIOS / UEFI | Solo un BIOS mínimo propio; SeaBIOS y OVMF no están soportados |
 | Crear un `.exe` con datos dentro | Empaqueta el archivo, pero no arranca un sistema desde él |
-| Arrancar Ubuntu, Debian, Alpine, FreeBSD o Windows | **No soportado** |
+| Arrancar Ubuntu, Debian, FreeBSD o Windows | **No soportado** (Alpine sí, siguiendo los pasos de más abajo) |
 | ARM64 y RISC-V | No implementado |
 
 El detalle de cada hito está en la [hoja de ruta](docs/ROADMAP.md).
@@ -91,6 +91,24 @@ Necesitas un kernel Linux de 64 bits y un BusyBox estático (no vienen incluidos
 ```powershell
 .\target\release\capsule.exe boot-linux <kernel> initramfs.cpio
 ```
+
+### Alpine con disco
+
+Descarga de [Alpine](https://alpinelinux.org/downloads/) los archivos `vmlinuz-virt`, `initramfs-virt` y `modloop-virt` (carpeta `netboot`) y el `alpine-minirootfs`, además de un BusyBox estático. Crea el initramfs y un disco vacío:
+
+```powershell
+.\scripts\make-alpine-initramfs.ps1 -Initramfs initramfs-virt -Modloop modloop-virt -RootFs alpine-minirootfs.tar.gz -BusyBox busybox
+```
+
+```powershell
+fsutil file createnew alpine.img 268435456
+```
+
+```powershell
+.\target\release\capsule.exe boot-linux vmlinuz-virt alpine-initramfs --disk alpine.img
+```
+
+La primera vez instala Alpine en el disco. Los cambios se guardan en `alpine.img.cow` y se sale con `poweroff`.
 
 ## Cómo está organizado
 

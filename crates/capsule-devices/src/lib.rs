@@ -12,6 +12,7 @@ pub mod platform;
 pub mod ps2;
 pub mod uart16550;
 pub mod vga;
+pub mod virtio_blk;
 pub mod virtio_net;
 
 pub use apic::{IoApic, LocalApic};
@@ -26,4 +27,5 @@ pub use platform::{Pit8254, RtcCmos};
 pub use ps2::{I8042Ps2Controller, PS2_DATA_PORT, PS2_STATUS_PORT};
 pub use uart16550::{Uart16550, COM1_BASE};
 pub use vga::{BochsVbe, VBE_DISPI_IOPORT_DATA, VBE_DISPI_IOPORT_INDEX, VBE_DISPI_LFB_PHYSICAL_ADDRESS};
+pub use virtio_blk::{PciHostBridge, VirtioBlkPci};
 pub use virtio_net::VirtioNetPci;

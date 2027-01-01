@@ -113,7 +113,7 @@ fn try_boot_appended_bundle() -> Result<bool, Box<dyn std::error::Error>> {
                 firmware_bios_path: None, firmware_uefi_path: None,
                 linux_kernel_path: None, linux_initrd_path: None, linux_cmdline: Some(cmdline.to_string()),
             })?;
-            let info = vm.load_linux(&bundle.payload, cmdline, None)?;
+    let info = vm.load_linux(&bundle.payload, cmdline, None)?;
             println!("  [OK] Linux kernel cargado desde bundle: entry=0x{:X} boot_params=0x{:X}", info.entry_rip, info.boot_params_addr.raw());
             let exit = vm.run_steps(5_000_000)?;
             println!("  [INFO] VM exit: {:?}", exit.unwrap_or(VcpuExit::Shutdown));
@@ -1469,8 +1469,31 @@ fn run_test_studio() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Abre la imagen RAW en solo lectura con un overlay copy-on-write al lado.
+fn open_overlay_disk(
+    image: &str,
+) -> Result<Box<dyn capsule_storage::BlockDevice>, Box<dyn std::error::Error>> {
+    use capsule_storage::{CowOverlayDisk, RawDiskImage};
+    let base = RawDiskImage::open_read_only(image, 512)?;
+    let overlay = format!("{image}.cow");
+    let disk = if std::path::Path::new(&overlay).exists() {
+        CowOverlayDisk::open(base, &overlay)?
+    } else {
+        CowOverlayDisk::create(base, &overlay)?
+    };
+    Ok(Box::new(disk))
+}
+
 /// Arranca un kernel Linux de 64 bits con WHPX y muestra su consola serie.
 fn run_boot_linux(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    // --disk <imagen>: disco virtio cuyos cambios se guardan en <imagen>.cow.
+    let mut args = args.to_vec();
+    let mut disk = None;
+    if let Some(i) = args.iter().position(|a| a == "--disk") {
+        let image = args.get(i + 1).ok_or("falta la imagen tras --disk")?.clone();
+        args.drain(i..i + 2);
+        disk = Some(open_overlay_disk(&image)?);
+    }
     let path = args.first().ok_or("uso: capsule boot-linux <kernel> [initrd|-] [cmdline]")?;
     let kernel = std::fs::read(path)?;
     let initrd = match args.get(1).filter(|a| a.as_str() != "-") {
@@ -1492,6 +1515,9 @@ fn run_boot_linux(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         linux_cmdline: None,
     };
     let mut vm = VirtualMachine::new_whpx(config)?;
+    if let Some(disk) = disk {
+        vm.attach_virtio_disk(disk);
+    }
     let info = vm.load_linux(&kernel, cmdline, initrd.as_deref())?;
     if info.entry64.is_none() {
         return Err("el kernel no ofrece punto de entrada de 64 bits".into());

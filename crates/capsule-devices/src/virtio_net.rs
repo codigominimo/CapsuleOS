@@ -1,4 +1,4 @@
-﻿//! Dispositivo de red virtio-net (transitional, transporte PCI legacy / I/O BAR)
+//! Dispositivo de red virtio-net (transitional, transporte PCI legacy / I/O BAR)
 //! integrado con una pila de red en modo usuario (NAT) para CapsuleOS (M8).
 //!
 //! Implementación mínima orientada a pruebas con la vCPU software (sin MMIO ni inyección
@@ -180,7 +180,8 @@ impl VirtioNetPci {
             }
             0x10 => {
                 // BAR0 I/O
-                let new_base = (value as u16) & 0xFFFC;
+                // Alinear al tamaño del BAR permite que el guest lo deduzca.
+                let new_base = (value as u16) & !(self.bar0_size - 1);
                 self.bar0_base = new_base;
                 self.config[0x10] = 0x01 | ((new_base as u8) & 0xFC);
                 self.config[0x11] = (new_base >> 8) as u8;

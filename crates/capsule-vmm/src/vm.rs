@@ -20,7 +20,7 @@ use capsule_core::types::GuestAddress;
 use capsule_cpu::{CpuExitReason, Registers, SimpleVcpu};
 use capsule_devices::{
     BochsVbe, Hpet, I8042Ps2Controller, IdeController, IoApic, LocalApic, PciBus, Pic8259, Pit8254, RtcCmos, Uart16550,
-    VirtioNetPci, COM1_BASE,
+    PciHostBridge, VirtioBlkPci, VirtioNetPci, COM1_BASE,
 };
 use capsule_memory::{GuestMemory, MemoryBus};
 use capsule_storage::BlockDevice;
@@ -160,6 +160,7 @@ impl VirtualMachine {
         self.add_device(Box::new(IoApic::default()));
         self.add_device(Box::new(Hpet::default()));
         let mut pci = PciBus::new();
+        pci.attach_device(Box::new(PciHostBridge));
         pci.attach_device(Box::new(VirtioNetPci::new_default()));
         self.add_device(Box::new(pci));
     }
@@ -447,6 +448,13 @@ impl VirtualMachine {
         }
 
         Ok(boot_info)
+    }
+
+    /// Conecta un disco virtio-blk al bus PCI.
+    pub fn attach_virtio_disk(&mut self, disk: Box<dyn capsule_storage::BlockDevice>) {
+        if let Some(pci) = self.devices.iter_mut().find_map(|d| d.as_any_mut().downcast_mut::<PciBus>()) {
+            pci.attach_device(Box::new(VirtioBlkPci::new(disk)));
+        }
     }
 
     /// Vacía la salida acumulada por el puerto serie COM1.
