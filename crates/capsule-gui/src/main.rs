@@ -1478,7 +1478,7 @@ fn run_boot_linux(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         None => None,
     };
     let cmdline = args.get(2).map(String::as_str).unwrap_or(
-        "console=ttyS0 earlyprintk=serial,ttyS0,115200 nokaslr nolapic noapic",
+        "console=ttyS0 earlyprintk=serial,ttyS0,115200 nokaslr nolapic noapic tsc=reliable",
     );
     let config = VmConfig {
         name: "boot-linux".to_string(),
@@ -1496,13 +1496,39 @@ fn run_boot_linux(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if info.entry64.is_none() {
         return Err("el kernel no ofrece punto de entrada de 64 bits".into());
     }
-    let halted = vm.run_whpx_for(std::time::Duration::from_secs(20), |bytes| {
+    // Lo que se teclea (linea a linea) llega al guest por el puerto serie.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        while matches!(std::io::stdin().read_line(&mut line), Ok(n) if n > 0) {
+            let bytes = line.replace("\r\n", "\n").into_bytes();
+            line.clear();
+            if tx.send(bytes).is_err() {
+                break;
+            }
+        }
+    });
+    // Con initrd la sesion es interactiva; sin el, basta para ver el arranque.
+    let seconds = if initrd.is_some() { 3600 } else { 20 };
+    let mut held = Vec::new();
+    let halted = vm.run_whpx_for(std::time::Duration::from_secs(seconds), Some(&rx), |bytes| {
         use std::io::Write;
         let mut out = std::io::stdout();
-        let _ = out.write_all(bytes);
+        // Se descarta ESC[6n (consulta del cursor): la respuesta de la terminal ensuciaria la entrada.
+        const QUERY: &[u8] = b"\x1b[6n";
+        let mut text = Vec::with_capacity(bytes.len());
+        for &b in bytes {
+            held.push(b);
+            if held == QUERY {
+                held.clear();
+            } else if !QUERY.starts_with(&held) {
+                text.append(&mut held);
+            }
+        }
+        let _ = out.write_all(&text);
         let _ = out.flush();
     })?;
-    println!("\n[capsule] {}", if halted { "el guest ejecutó HLT" } else { "tiempo agotado (20 s)" });
+    println!("\n[capsule] {}", if halted { "el guest ejecutó HLT" } else { "tiempo agotado" });
     Ok(())
 }
 

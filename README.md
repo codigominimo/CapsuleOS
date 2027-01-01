@@ -27,7 +27,7 @@ La idea: descargas `Alpine.exe`, haces doble clic y se abre una ventana con Alpi
 |---|---|
 | Ventana de diagnóstico del equipo (Windows, CPU, memoria, WHPX) | Funciona |
 | CPU x86-64 emulada | Parcial: un subconjunto de instrucciones |
-| Aceleración por hardware (WHPX) | Un kernel Linux de 64 bits inicia y escribe por el puerto serie; se detiene al calibrar los temporizadores, sin llegar a una consola |
+| Aceleración por hardware (WHPX) | Un kernel Linux de 64 bits llega a una consola BusyBox por el puerto serie. Sin disco ni red todavía |
 | Discos RAW y VHD, con cambios guardados aparte (copy-on-write) | Funciona en las pruebas |
 | Dispositivos virtuales (puerto serie, disco IDE, PCI, teclado, ratón) | Versiones básicas |
 | Red (virtio-net con NAT) | Básica: ARP, DHCP, ping a la puerta de enlace y UDP. Sin TCP |
@@ -70,7 +70,7 @@ Otras pruebas, cada una sobre una parte del sistema:
 | `test-framebuffer` | Vídeo |
 | `test-input` | Teclado y ratón |
 | `test-whpx` | Aceleración por hardware |
-| `boot-linux <kernel>` | Inicia un kernel Linux de 64 bits con WHPX y muestra su consola serie |
+| `boot-linux <kernel> [initrd]` | Inicia un kernel Linux de 64 bits con WHPX y muestra su consola serie |
 | `test-firmware`, `test-cdrom` | Arranque desde disco o CD |
 | `test-bundle`, `test-capsule-build` | Empaquetado en `.exe` |
 
@@ -78,6 +78,18 @@ Y las pruebas automáticas del código:
 
 ```powershell
 cargo test --workspace
+```
+
+### Una consola Linux
+
+Necesitas un kernel Linux de 64 bits y un BusyBox estático (no vienen incluidos). El teclado se envía línea a línea, y para salir se usa `poweroff -f`.
+
+```powershell
+.\scripts\make-initramfs.ps1 -BusyBox .\busybox
+```
+
+```powershell
+.\target\release\capsule.exe boot-linux <kernel> initramfs.cpio
 ```
 
 ## Cómo está organizado

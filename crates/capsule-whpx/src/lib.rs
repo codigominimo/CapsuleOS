@@ -42,7 +42,8 @@ pub enum WhpxRunExit {
         rax: u64,
         instruction_len: u8,
     },
-    MemoryAccess { gpa: u64 },
+    /// Acceso a memoria sin mapear, con los bytes de la instruccion que lo provoco.
+    MemoryAccess { gpa: u64, instruction: [u8; 16], count: u8 },
     Interrupted,
     Canceled,
     Unsupported(String),
@@ -73,6 +74,10 @@ const EXIT_CANCELED: u32 = 0x0000_2001;
 
 // Desplazamientos dentro de WHV_RUN_VP_EXIT_CONTEXT: motivo (8 bytes),
 // WHV_VP_EXIT_CONTEXT (40 bytes) y a partir de 48 el contexto específico.
+const REG_PENDING_INTERRUPTION: u32 = 0x8000_0000;
+const REG_INTERRUPT_STATE: u32 = 0x8000_0001;
+const REG_DELIVERABILITY_NOTIFICATIONS: u32 = 0x8000_0004;
+
 const OFF_INSTRUCTION_LENGTH: usize = 10;
 const OFF_RIP: usize = 32;
 const OFF_IO_ACCESS_INFO: usize = 68;
@@ -337,6 +342,27 @@ impl WhpxPartition {
         WhpxCanceller { cancel: self.api.cancel_run, partition: self.partition }
     }
 
+    /// Indica si el vCPU puede aceptar ahora una interrupcion externa.
+    pub fn can_inject(&mut self) -> Result<bool, WhpxError> {
+        let names = [RegName::Rflags as u32, REG_INTERRUPT_STATE, REG_PENDING_INTERRUPTION];
+        let mut vals = [RegVal { reg128: [0; 16] }; 3];
+        let hr = unsafe { (self.api.get_regs)(self.partition, self.vcpu_id, names.as_ptr(), 3, vals.as_mut_ptr()) };
+        if hr != S_OK { return Err(WhpxError::CallFailed("WHvGetVirtualProcessorRegisters", hr)); }
+        let (rflags, state, pending) = unsafe { (vals[0].reg64, vals[1].reg64, vals[2].reg64) };
+        Ok(rflags & 0x200 != 0 && state & 1 == 0 && pending & 1 == 0)
+    }
+
+    /// Entrega `vector` como interrupcion externa en la siguiente ejecucion (sin APIC emulado).
+    pub fn inject_interrupt(&mut self, vector: u8) -> Result<(), WhpxError> {
+        let value = 1 | (u64::from(vector) << 16);
+        unsafe { self.set_reg_vals(&[(REG_PENDING_INTERRUPTION, RegVal { reg64: value })]) }
+    }
+
+    /// Pide una salida en cuanto el guest pueda aceptar interrupciones.
+    pub fn notify_when_interruptible(&mut self) -> Result<(), WhpxError> {
+        unsafe { self.set_reg_vals(&[(REG_DELIVERABILITY_NOTIFICATIONS, RegVal { reg64: 0b10 })]) }
+    }
+
     pub fn request_interrupt_supported(&self) -> bool { self.api.request_interrupt.is_some() }
 
     /// Best-effort interrupt injection for WHPX. Returns Ok(true) if API exists and call succeeded.
@@ -405,7 +431,11 @@ fn decode_exit(buf: &[u8; 512]) -> WhpxRunExit {
                 instruction_len: buf[OFF_INSTRUCTION_LENGTH] & 0x0F,
             }
         }
-        EXIT_MEMORY_ACCESS => WhpxRunExit::MemoryAccess { gpa: read_u64(buf, OFF_MEM_GPA) },
+        EXIT_MEMORY_ACCESS => {
+            let mut instruction = [0u8; 16];
+            instruction.copy_from_slice(&buf[52..68]);
+            WhpxRunExit::MemoryAccess { gpa: read_u64(buf, OFF_MEM_GPA), instruction, count: buf[48].min(16) }
+        }
         EXIT_UNSUPPORTED_FEATURE => WhpxRunExit::Unsupported(format!("unsupported feature en RIP 0x{rip:X}")),
         EXIT_INVALID_VP_REGISTER_VALUE => WhpxRunExit::Unsupported(format!("invalid vp register value en RIP 0x{rip:X}")),
         EXIT_EXCEPTION => WhpxRunExit::Unsupported(format!("exception en RIP 0x{rip:X}")),

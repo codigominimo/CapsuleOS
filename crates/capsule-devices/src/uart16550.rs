@@ -35,6 +35,8 @@ pub struct Uart16550 {
     scr: u8,
     rx_fifo: VecDeque<u8>,
     tx_buffer: Vec<u8>,
+    /// Interrupcion de transmisor vacio pendiente.
+    thre_pending: bool,
 }
 
 impl Uart16550 {
@@ -50,6 +52,7 @@ impl Uart16550 {
             scr: 0x00,
             rx_fifo: VecDeque::new(),
             tx_buffer: Vec::new(),
+            thre_pending: false,
         }
     }
 
@@ -76,6 +79,11 @@ impl Uart16550 {
         String::from_utf8_lossy(&self.tx_buffer).to_string()
     }
 
+    /// Nivel de la linea IRQ segun IER y el estado de los FIFOs.
+    pub fn irq_level(&self) -> bool {
+        (self.ier & 0x01 != 0 && !self.rx_fifo.is_empty()) || (self.ier & 0x02 != 0 && self.thre_pending)
+    }
+
     /// Lectura de un puerto I/O del UART.
     pub fn read_io(&mut self, port: u16) -> u8 {
         let offset = port - self.base_port;
@@ -97,8 +105,14 @@ impl Uart16550 {
                 }
             }
             UART_IIR => {
-                // Si no hay interrupciones pendientes: bit 0 es 1 (No interrupt pending)
-                0x01
+                if self.ier & 0x01 != 0 && !self.rx_fifo.is_empty() {
+                    0x04
+                } else if self.ier & 0x02 != 0 && self.thre_pending {
+                    self.thre_pending = false;
+                    0x02
+                } else {
+                    0x01 // sin interrupcion pendiente
+                }
             }
             UART_LCR => self.lcr,
             UART_MCR => self.mcr,
@@ -112,7 +126,13 @@ impl Uart16550 {
             }
             UART_MSR => {
                 // DSR, CTS, DCD activos (0xB0)
-                0xB0
+                if self.mcr & 0x10 != 0 {
+                    // Loopback: las salidas del MCR vuelven como entradas.
+                    let m = self.mcr;
+                    ((m & 0x02) << 3) | ((m & 0x01) << 5) | ((m & 0x0C) << 4)
+                } else {
+                    0xB0
+                }
             }
             UART_SCR => self.scr,
             _ => 0xFF,
@@ -130,14 +150,22 @@ impl Uart16550 {
                     self.dll = val;
                 } else {
                     // Escritura en Transmitter Holding Register: carácter enviado
-                    self.tx_buffer.push(val);
+                    if self.mcr & 0x10 != 0 {
+                        self.rx_fifo.push_back(val);
+                    } else {
+                        self.tx_buffer.push(val);
+                    }
+                    self.thre_pending = true;
                 }
             }
             UART_IER => {
                 if dlab {
                     self.dlm = val;
                 } else {
-                    self.ier = val;
+                    if val & 0x02 != 0 && self.ier & 0x02 == 0 {
+                        self.thre_pending = true;
+                    }
+                    self.ier = val & 0x0F;
                 }
             }
             UART_FCR => self.fcr = val,

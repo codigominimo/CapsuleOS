@@ -1,4 +1,9 @@
-﻿use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+/// Frecuencia de entrada del 8254 en Hz.
+const PIT_HZ: u128 = 1_193_182;
+/// Puerto de control del sistema (puerta y salida del canal 2).
+pub const PIT_PORT_61: u16 = 0x61;
 
 pub const PIT_CH0: u16 = 0x40;
 pub const PIT_CH1: u16 = 0x41;
@@ -17,6 +22,33 @@ struct Channel {
     output: bool,
     gate: bool,
     reload_pending: bool,
+    /// Momento de la ultima carga (solo en tiempo real).
+    loaded_at: Option<Instant>,
+    /// Periodos ya convertidos en IRQ0.
+    fired: u128,
+}
+
+impl Channel {
+    fn period(&self) -> u128 {
+        if self.reload == 0 { 0x1_0000 } else { u128::from(self.reload) }
+    }
+
+    fn elapsed_ticks(&self) -> Option<u128> {
+        self.loaded_at.map(|t| t.elapsed().as_nanos() * PIT_HZ / 1_000_000_000)
+    }
+
+    /// Contador y salida calculados a partir del reloj del host.
+    fn sync(&mut self) {
+        let Some(t) = self.elapsed_ticks() else { return };
+        let period = self.period();
+        if self.operating_mode == 0 {
+            self.counter = (period as i128 - t as i128).rem_euclid(0x1_0000) as u16;
+            self.output = t >= period;
+        } else {
+            self.counter = (period - t % period) as u16;
+            self.output = self.counter != 1;
+        }
+    }
 }
 
 impl Default for Channel {
@@ -32,6 +64,8 @@ impl Default for Channel {
             output: true,
             gate: true,
             reload_pending: false,
+            loaded_at: None,
+            fired: 0,
         }
     }
 }
@@ -40,20 +74,34 @@ impl Default for Channel {
 pub struct Pit8254 {
     channels: [Channel; 3],
     irq0_pulse: bool,
+    realtime: bool,
+    port61: u8,
 }
 
 impl Pit8254 {
     pub fn new() -> Self {
-        Self { channels: [Channel::default(), Channel::default(), Channel::default()], irq0_pulse: false }
+        Self { channels: [Channel::default(), Channel::default(), Channel::default()], irq0_pulse: false, realtime: false, port61: 0 }
     }
 
     pub fn handles_port(&self, port: u16) -> bool {
-        matches!(port, PIT_CH0 | PIT_CH1 | PIT_CH2 | PIT_CMD)
+        matches!(port, PIT_CH0 | PIT_CH1 | PIT_CH2 | PIT_CMD) || (self.realtime && port == PIT_PORT_61)
     }
 
     /// Avanza el PIT `ticks` ciclos de reloj (aproximados). Retorna true si IRQ0 (canal 0) se activó.
     pub fn tick(&mut self, ticks: u64) -> bool {
         self.irq0_pulse = false;
+        if self.realtime {
+            let ch = &mut self.channels[0];
+            if let Some(t) = ch.elapsed_ticks() {
+                let periods = t / ch.period();
+                let periods = if ch.operating_mode == 0 { periods.min(1) } else { periods };
+                if periods > ch.fired {
+                    ch.fired = periods;
+                    self.irq0_pulse = true;
+                }
+            }
+            return self.irq0_pulse;
+        }
         if ticks == 0 { return false; }
         let ch = &mut self.channels[0];
         if !ch.gate { return false; }
@@ -87,6 +135,11 @@ impl Pit8254 {
         self.irq0_pulse
     }
 
+    /// Hace que los contadores sigan el reloj del host (para ejecutar en hardware).
+    pub fn set_realtime(&mut self) {
+        self.realtime = true;
+    }
+
     /// Valor actual del contador del canal indicado (para pruebas/diagnóstico).
     pub fn channel_counter(&self, channel: usize) -> Option<u16> {
         self.channels.get(channel).map(|c| c.counter)
@@ -98,6 +151,11 @@ impl Pit8254 {
             PIT_CH1 => self.read_channel(1) as u32,
             PIT_CH2 => self.read_channel(2) as u32,
             PIT_CMD => 0xFF,
+            PIT_PORT_61 => {
+                self.channels[2].sync();
+                self.port61 ^= 0x10; // bit de refresco
+                u32::from(self.port61 | (u8::from(self.channels[2].output) << 5))
+            }
             _ => 0xFF,
         }
     }
@@ -109,6 +167,7 @@ impl Pit8254 {
             PIT_CH1 => self.write_channel(1, v),
             PIT_CH2 => self.write_channel(2, v),
             PIT_CMD => self.write_cmd(v),
+            PIT_PORT_61 => self.port61 = (self.port61 & 0x10) | (v & 0x03),
             _ => {}
         }
     }
@@ -119,8 +178,10 @@ impl Pit8254 {
         let access = (v >> 4) & 0x03;
         let mode = (v >> 1) & 0x07;
         let bcd = v & 0x01 != 0;
+        let realtime = self.realtime;
         let ch = &mut self.channels[ch_idx];
         if access == 0 {
+            if realtime { ch.sync(); }
             // latch count
             let val = ch.counter;
             ch.latched = Some(val);
@@ -135,7 +196,9 @@ impl Pit8254 {
     }
 
     fn read_channel(&mut self, idx: usize) -> u8 {
+        let realtime = self.realtime;
         let ch = &mut self.channels[idx];
+        if realtime && ch.latched.is_none() { ch.sync(); }
         let value = ch.latched.unwrap_or(ch.counter);
         match ch.access_mode {
             1 => { ch.latched = None; (value & 0xFF) as u8 }
@@ -172,6 +235,10 @@ impl Pit8254 {
             }
             _ => {}
         }
+        if self.realtime && ch.reload_pending {
+            ch.loaded_at = Some(Instant::now());
+            ch.fired = 0;
+        }
     }
 }
 
@@ -190,8 +257,8 @@ pub struct RtcCmos {
 impl RtcCmos {
     pub fn new() -> Self {
         let mut cmos = [0u8; 128];
-        // Status B: 24h + binary mode por defecto
-        cmos[0x0B] = 0x06;
+        // Status B: 24h en BCD, como un PC (Linux en x86 da por hecho BCD)
+        cmos[0x0B] = 0x02;
         // Status D: VRT bit
         cmos[0x0D] = 0x80;
         let mut rtc = Self { index: 0, cmos, nmi_disabled: false };
@@ -208,13 +275,15 @@ impl RtcCmos {
         let h = ((secs / 3600) % 24) as u8;
         let days = secs / 86400;
         let (year, month, day) = days_to_ymd(days);
-        self.cmos[0x00] = s;
-        self.cmos[0x02] = m;
-        self.cmos[0x04] = h;
-        self.cmos[0x07] = day;
-        self.cmos[0x08] = month;
-        self.cmos[0x09] = (year % 100) as u8;
-        self.cmos[0x32] = (year / 100) as u8;
+        let binary = self.cmos[0x0B] & 0x04 != 0;
+        let enc = |v: u8| if binary { v } else { (v / 10) << 4 | (v % 10) };
+        self.cmos[0x00] = enc(s);
+        self.cmos[0x02] = enc(m);
+        self.cmos[0x04] = enc(h);
+        self.cmos[0x07] = enc(day);
+        self.cmos[0x08] = enc(month);
+        self.cmos[0x09] = enc((year % 100) as u8);
+        self.cmos[0x32] = enc((year / 100) as u8);
         self.cmos[0x0A] &= 0x7F; // UIP clear
     }
 

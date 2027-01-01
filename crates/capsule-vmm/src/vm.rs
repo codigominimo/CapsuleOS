@@ -3,6 +3,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+fn whpx_err(e: capsule_whpx::WhpxError) -> VmmError {
+    VmmError::VcpuError(e.to_string())
+}
+
 /// GDT del arranque Linux de 64 bits.
 const LINUX_GDT_ADDR: u64 = 0x500;
 
@@ -433,6 +437,9 @@ impl VirtualMachine {
             regs.rsp = 0x6FF0;
             regs.rflags = 0x2;
             self.set_regs(&regs);
+            if let Some(pit) = self.devices.iter_mut().find_map(|d| d.as_any_mut().downcast_mut::<Pit8254>()) {
+                pit.set_realtime();
+            }
             if let ExecutionBackend::Whpx(p) = &mut self.exec {
                 p.enter_long_mode(boot_info.pml4_addr.raw(), LINUX_GDT_ADDR, 31)
                     .map_err(|e| VmmError::InitializationFailed(e.to_string()))?;
@@ -456,6 +463,7 @@ impl VirtualMachine {
     pub fn run_whpx_for(
         &mut self,
         timeout: Duration,
+        input: Option<&std::sync::mpsc::Receiver<Vec<u8>>>,
         mut sink: impl FnMut(&[u8]),
     ) -> Result<bool, VmmError> {
         let canceller = match &self.exec {
@@ -473,6 +481,11 @@ impl VirtualMachine {
             });
             let start = Instant::now();
             let result = loop {
+                if let Some(bytes) = input.and_then(|rx| rx.try_recv().ok()) {
+                    if let Some(uart) = self.devices.iter_mut().find_map(|d| d.as_any_mut().downcast_mut::<Uart16550>()) {
+                        uart.queue_input(&bytes);
+                    }
+                }
                 let step = self.step_once();
                 let out = self.take_serial_output();
                 if !out.is_empty() {
@@ -570,7 +583,11 @@ impl VirtualMachine {
         let mut pci_irq11 = false;
         let mut kbd_irq1 = false;
         let mut mouse_irq12 = false;
+        let mut com1_irq4 = false;
         for dev in &mut self.devices {
+            if let Some(uart) = dev.as_any_mut().downcast_mut::<Uart16550>() {
+                com1_irq4 = uart.irq_level();
+            }
             if let Some(ide) = dev.as_any_mut().downcast_mut::<IdeController>() {
                 if ide.io_base == 0x1F0 {
                     ide_irq14 = ide.irq_pending();
@@ -593,6 +610,7 @@ impl VirtualMachine {
                     pic.raise_irq(0);
                 }
                 pic.set_irq_level(1, kbd_irq1);
+                pic.set_irq_level(4, com1_irq4);
                 pic.set_irq_level(11, pci_irq11);
                 pic.set_irq_level(12, mouse_irq12);
                 pic.set_irq_level(14, ide_irq14);
@@ -618,35 +636,31 @@ impl VirtualMachine {
         if op_len == 0 { 0 } else { len.saturating_add(op_len) }
     }
 
-    /// Emulacion MMIO minima para WHPX MemoryAccess: MOV r/m<->r (8/16/32/64).
-    fn try_emulate_whpx_mmio(&mut self, fault_gpa: u64) -> Result<bool, String> {
-        let mut regs = self.get_regs(); let rip = regs.rip;
-        let mut bytes = [0u8; 15];
-        for i in 0..15u64 { bytes[i as usize] = self.memory.read_u8(GuestAddress::new(rip.wrapping_add(i))).map_err(|e| e.to_string())?; }
-        let mut i=0usize; let mut rex=0u8; let mut has_rex=false; let mut op16=false; let mut addr32=false;
-        for _ in 0..6 {
-            let b=bytes[i];
-            match b { 0x66=>{op16=true;i+=1;} 0x67=>{addr32=true;i+=1;} 0xF0|0xF2|0xF3|0x2E|0x36|0x3E|0x26|0x64|0x65=>{i+=1;} 0x40..=0x4F=>{has_rex=true;rex=b;i+=1;} _=>break, }
-            if i>=15 { return Ok(false); }
+    /// Emula el acceso MMIO de una instruccion MOV/MOVZX. Las direcciones sin dispositivo
+    /// se comportan como un bus vacio: leen todo unos e ignoran las escrituras.
+    fn try_emulate_whpx_mmio(&mut self, gpa: u64, code: &[u8]) -> bool {
+        let Some(op) = decode_mmio(code) else { return false };
+        let mut regs = self.get_regs();
+        match op.kind {
+            MmioKind::Load { reg, width } => {
+                let mask = u64::MAX >> (64 - 8 * u32::from(op.size));
+                let value = self.dispatch_mmio_read(gpa, op.size).unwrap_or(u64::MAX) & mask;
+                // Sin REX, los registros de 8 bits 4..7 son AH, CH, DH y BH.
+                if width == 1 { regs.set_reg8(reg, value as u8, op.rex); }
+                else if width == 2 { regs.set_reg16(reg, value as u16); }
+                else if width == 4 { regs.set_reg32(reg, value as u32); }
+                else { regs.set_reg64(reg, value); }
+            }
+            MmioKind::Store { reg } => {
+                let value = if op.size == 1 { u64::from(regs.get_reg8(reg, op.rex)) } else { regs.get_reg64(reg) };
+                self.dispatch_mmio_write(gpa, value, op.size);
+            }
+            MmioKind::StoreImm(value) => { self.dispatch_mmio_write(gpa, value, op.size); }
         }
-        let rex_w=has_rex&&(rex&8)!=0; let rex_r=has_rex&&(rex&4)!=0; let rex_x=has_rex&&(rex&2)!=0; let rex_b=has_rex&&(rex&1)!=0;
-        let opcode=bytes[i]; i+=1;
-        let size = if matches!(opcode,0x88|0x8A){1u8} else if rex_w{8} else if op16{2} else {4};
-        if !matches!(opcode,0x88|0x89|0x8A|0x8B) { return Ok(false); }
-        let modrm=bytes[i]; i+=1; let modb=(modrm>>6)&3; let reg=((modrm>>3)&7)|if rex_r{8}else{0}; let rm=(modrm&7)|if rex_b{8}else{0};
-        if modb==3 { return Ok(false); }
-        let (addr, disp_len)=decode_modrm_addr(&regs,&bytes,i,modb,rm,rex_x,addr32); i+=disp_len;
-        if addr!=fault_gpa && !self.devices.iter().any(|d| d.handles_mmio(addr)) { return Ok(false); }
-        match opcode {
-            0x89=>{ let v=get_reg_by_idx(&regs,reg,size); self.dispatch_mmio_write(addr,v,size); }
-            0x8B=>{ let v=self.dispatch_mmio_read(addr,size).unwrap_or(0); set_reg_by_idx(&mut regs,reg,size,v); }
-            0x88=>{ let v=get_reg_by_idx(&regs,reg,1); self.dispatch_mmio_write(addr,v,1); }
-            0x8A=>{ let v=self.dispatch_mmio_read(addr,1).unwrap_or(0); set_reg_by_idx(&mut regs,reg,1,v); }
-            _=>return Ok(false),
-        }
-        regs.rip = rip.wrapping_add(i as u64); self.set_regs(&regs); Ok(true)
+        regs.rip = regs.rip.wrapping_add(op.length as u64);
+        self.set_regs(&regs);
+        true
     }
-
     fn dispatch_io_out(&mut self, port: u16, data: u32, size: u8) -> bool {
         let mut handled = false;
         for dev in &mut self.devices {
@@ -703,24 +717,6 @@ impl VirtualMachine {
         None
     }
 
-    fn requeue_pic_interrupt(&mut self, vector: u8) {
-        // Best-effort: map vector back to legacy PIC IRQ line by base. Lossy/incomplete for remapped PICs.
-        for dev in &mut self.devices {
-            if let Some(pic) = dev.as_any_mut().downcast_mut::<Pic8259>() {
-                let base1 = pic.master_base();
-                let base2 = pic.slave_base();
-                let irq = if vector >= base1 && vector < base1.saturating_add(8) {
-                    Some(vector - base1)
-                } else if vector >= base2 && vector < base2.saturating_add(8) {
-                    Some(8 + (vector - base2))
-                } else {
-                    None
-                };
-                if let Some(irq) = irq { pic.raise_irq(irq); }
-                break;
-            }
-        }
-    }
     fn deliver_pending_interrupt_software(&mut self) -> Result<(), VmmError> {
         if self.backend_kind != VmBackendKind::Software { return Ok(()); }
         // Check IF and PIC
@@ -825,24 +821,17 @@ impl VirtualMachine {
 
     /// Para WHPX: ejecuta hasta una salida significativa o maneja un IO y retorna None (continuar).
     fn run_whpx_until_exit_or_continue(&mut self) -> Result<Option<VcpuExit>, VmmError> {
-        // Best-effort PIC->WHPX interrupt injection. Consume vector only on success.
+        // Inyeccion de interrupciones del PIC: ahora si el vCPU puede, o pidiendo aviso.
         if self.pic_has_pending() {
-            let can_inject = match &self.exec { ExecutionBackend::Whpx(p) => p.request_interrupt_supported(), _ => false };
-            if can_inject {
-                if let Some(vec) = self.take_pic_interrupt_vector() {
-                    let res = match &mut self.exec {
-                        ExecutionBackend::Whpx(p) => p.request_interrupt(vec),
-                        _ => Ok(false),
-                    };
-                    match res {
-                        Ok(true) => {}
-                        Ok(false) => { self.requeue_pic_interrupt(vec); }
-                        Err(_) => {
-                            // Injection failed (e.g. IF=0 / window closed). Requeue and request window retry.
-                            self.requeue_pic_interrupt(vec);
-                            if let ExecutionBackend::Whpx(p) = &mut self.exec { p.request_interrupt_window(); }
-                        }
-                    }
+            let ready = match &mut self.exec {
+                ExecutionBackend::Whpx(p) => p.can_inject().map_err(whpx_err)?,
+                _ => false,
+            };
+            let vector = if ready { self.take_pic_interrupt_vector() } else { None };
+            if let ExecutionBackend::Whpx(p) = &mut self.exec {
+                match vector {
+                    Some(v) => p.inject_interrupt(v).map_err(whpx_err)?,
+                    None => p.notify_when_interruptible().map_err(whpx_err)?,
                 }
             }
         }
@@ -859,7 +848,18 @@ impl VirtualMachine {
             }
         }
         match whpx_exit {
-            WhpxRunExit::Halted => { self.status = VmStatus::Halted; return Ok(Some(VcpuExit::Halt)); }
+            WhpxRunExit::Halted => {
+                // Con IF=1 el HLT espera una interrupcion; con IF=0 la maquina se detiene.
+                if self.get_regs().rflags & 0x200 != 0 {
+                    if !self.pic_has_pending() {
+                        std::thread::sleep(Duration::from_millis(1));
+                        self.tick_platform();
+                    }
+                    return Ok(None);
+                }
+                self.status = VmStatus::Halted;
+                return Ok(Some(VcpuExit::Halt));
+            }
             WhpxRunExit::Canceled | WhpxRunExit::Interrupted => { self.tick_platform(); return Ok(None); }
             WhpxRunExit::IoPort { port, access_size, is_write, rax, instruction_len } => {
                 if is_write {
@@ -896,16 +896,15 @@ impl VirtualMachine {
                     if handled { return Ok(None); } else { return Ok(Some(VcpuExit::IoIn { port, size: access_size })); }
                 }
             }
-            WhpxRunExit::MemoryAccess { gpa } => {
-                match self.try_emulate_whpx_mmio(gpa) {
-                    Ok(true) => { self.tick_platform(); return Ok(None); }
-                    Ok(false) => {
-                        self.status = VmStatus::Error;
-                        return Err(VmmError::MemoryMappingFailed(format!("WHPX MMIO en GPA 0x{gpa:X}: instrucción no emulable/sin handler MMIO")));
+            WhpxRunExit::MemoryAccess { gpa, instruction, count } => {
+                let code = &instruction[..usize::from(count)];
+                    if self.try_emulate_whpx_mmio(gpa, code) {
+                        self.tick_platform();
+                        return Ok(None);
                     }
-                    Err(e) => { self.status = VmStatus::Error; return Err(VmmError::MemoryMappingFailed(format!("WHPX MMIO en GPA 0x{gpa:X}: {e}"))); }
+                    self.status = VmStatus::Error;
+                    return Err(VmmError::MemoryMappingFailed(format!("WHPX MMIO en GPA 0x{gpa:X}: instrucción no emulable {code:02X?}")));
                 }
-            }
             WhpxRunExit::Unsupported(s) => { self.status = VmStatus::Error; return Err(VmmError::VcpuError(format!("Salida WHPX no soportada: {s}"))); }
             WhpxRunExit::Failed(s) => { self.status = VmStatus::Error; return Err(VmmError::VcpuError(format!("Fallo WHPX: {s}"))); }
         }
@@ -1244,32 +1243,99 @@ fn whpx_to_regs(r: WhpxRegs) -> Registers {
     regs
 }
 
-fn decode_modrm_addr(regs: &Registers, bytes: &[u8;15], mut i: usize, modb: u8, rm: u8, rex_x: bool, addr32: bool) -> (u64, usize) {
-    let mut disp_len=0usize; let mut addr:u64;
-    let rm_low=rm&7;
-    if rm_low==4 {
-        let sib=bytes[i]; disp_len+=1;
-        let scale=1u64<<((sib>>6)&3);
-        let idx_raw=(sib>>3)&7; let base_raw=sib&7;
-        let idx=idx_raw|if rex_x{8}else{0}; let base=base_raw|(rm&8);
-        let base_val = if base_raw==5 && modb==0 { 0 } else { get_reg_by_idx(regs,base, if addr32{4}else{8}) };
-        let idx_val = if idx_raw==4 && !rex_x { 0 } else { get_reg_by_idx(regs,idx, if addr32{4}else{8}) };
-        addr = base_val.wrapping_add(idx_val.wrapping_mul(scale));
-        if base_raw==5 && modb==0 { let d=i32::from_le_bytes(bytes[i+disp_len..i+disp_len+4].try_into().unwrap()) as i64; addr=(addr as i64).wrapping_add(d) as u64; disp_len+=4; }
-    } else if rm_low==5 && modb==0 {
-        let d=i32::from_le_bytes(bytes[i..i+4].try_into().unwrap()) as u64; addr=d; disp_len+=4;
-    } else { addr = get_reg_by_idx(regs,rm, if addr32{4}else{8}); }
-    if modb==1 { let d=bytes[i+disp_len] as i8 as i64; addr=(addr as i64).wrapping_add(d) as u64; disp_len+=1; }
-    else if modb==2 { let d=i32::from_le_bytes(bytes[i+disp_len..i+disp_len+4].try_into().unwrap()) as i64; addr=(addr as i64).wrapping_add(d) as u64; disp_len+=4; }
-    if addr32 { addr &= 0xFFFF_FFFF; }
-    (addr, disp_len)
+struct MmioOp {
+    kind: MmioKind,
+    size: u8,
+    rex: bool,
+    length: usize,
 }
-fn get_reg_by_idx(r: &Registers, idx: u8, size: u8) -> u64 {
-    let v = match idx {0=>r.rax,1=>r.rcx,2=>r.rdx,3=>r.rbx,4=>r.rsp,5=>r.rbp,6=>r.rsi,7=>r.rdi,8=>r.r8,9=>r.r9,10=>r.r10,11=>r.r11,12=>r.r12,13=>r.r13,14=>r.r14,15=>r.r15,_=>0};
-    match size {1=>v&0xFF,2=>v&0xFFFF,4=>v&0xFFFF_FFFF,8=>v,_=>v}
+
+enum MmioKind {
+    Load { reg: u8, width: u8 },
+    Store { reg: u8 },
+    StoreImm(u64),
 }
-fn set_reg_by_idx(r: &mut Registers, idx: u8, size: u8, val: u64) {
-    let cur=get_reg_by_idx(r,idx,8);
-    let nv = match size {1=>(cur&!0xFF)|(val&0xFF),2=>(cur&!0xFFFF)|(val&0xFFFF),4=>val&0xFFFF_FFFF,8=>val,_=>val};
-    match idx {0=>r.rax=nv,1=>r.rcx=nv,2=>r.rdx=nv,3=>r.rbx=nv,4=>r.rsp=nv,5=>r.rbp=nv,6=>r.rsi=nv,7=>r.rdi=nv,8=>r.r8=nv,9=>r.r9=nv,10=>r.r10=nv,11=>r.r11=nv,12=>r.r12=nv,13=>r.r13=nv,14=>r.r14=nv,15=>r.r15=nv,_=>{}}
+
+/// Descodifica MOV (88, 89, 8A, 8B, C6, C7) y MOVZX (0F B6, 0F B7) con operando en memoria.
+fn decode_mmio(code: &[u8]) -> Option<MmioOp> {
+    let mut i = 0;
+    let mut op16 = false;
+    let mut rex = 0u8;
+    loop {
+        match *code.get(i)? {
+            0x66 => op16 = true,
+            0x67 | 0xF0 | 0xF2 | 0xF3 | 0x26 | 0x2E | 0x36 | 0x3E | 0x64 | 0x65 => {}
+            b @ 0x40..=0x4F => rex = b,
+            _ => break,
+        }
+        i += 1;
+    }
+    let mut opcode = u16::from(*code.get(i)?);
+    i += 1;
+    if opcode == 0x0F {
+        opcode = 0x0F00 | u16::from(*code.get(i)?);
+        i += 1;
+    }
+    let modrm = *code.get(i)?;
+    i += 1;
+    let (mode, rm) = (modrm >> 6, modrm & 7);
+    if mode == 3 {
+        return None;
+    }
+    let mut base = rm;
+    if rm == 4 {
+        base = *code.get(i)? & 7;
+        i += 1;
+    }
+    i += match mode {
+        1 => 1,
+        2 => 4,
+        _ if base == 5 => 4,
+        _ => 0,
+    };
+    let reg = ((modrm >> 3) & 7) | if rex & 4 != 0 { 8 } else { 0 };
+    let width = if rex & 8 != 0 { 8 } else if op16 { 2 } else { 4 };
+    let (kind, size) = match opcode {
+        0x88 => (MmioKind::Store { reg }, 1),
+        0x89 => (MmioKind::Store { reg }, width),
+        0x8A => (MmioKind::Load { reg, width: 1 }, 1),
+        0x8B => (MmioKind::Load { reg, width }, width),
+        0x0FB6 => (MmioKind::Load { reg, width }, 1),
+        0x0FB7 => (MmioKind::Load { reg, width }, 2),
+        0xC6 => {
+            let value = u64::from(*code.get(i)?);
+            i += 1;
+            (MmioKind::StoreImm(value), 1)
+        }
+        0xC7 => {
+            let len = if op16 { 2 } else { 4 };
+            let mut b = [0u8; 8];
+            b[..len].copy_from_slice(code.get(i..i + len)?);
+            i += len;
+            let value = if width == 8 { i64::from(u64::from_le_bytes(b) as u32 as i32) as u64 } else { u64::from_le_bytes(b) };
+            (MmioKind::StoreImm(value), width)
+        }
+        _ => return None,
+    };
+    Some(MmioOp { kind, size, rex: rex != 0, length: i })
+}
+
+#[cfg(test)]
+mod mmio_tests {
+    use super::*;
+
+    #[test]
+    fn decodes_instruction_lengths_and_sizes() {
+        // mov eax, [rip+disp32] ; mov byte [rax], 5 ; movzx ecx, word [rsp+rbx+8]
+        let cases: [(&[u8], u8, usize); 3] = [
+            (&[0x8B, 0x05, 1, 2, 3, 4], 4, 6),
+            (&[0xC6, 0x00, 0x05], 1, 3),
+            (&[0x0F, 0xB7, 0x4C, 0x1C, 0x08], 2, 5),
+        ];
+        for (code, size, length) in cases {
+            let op = decode_mmio(code).unwrap();
+            assert_eq!((op.size, op.length), (size, length), "{code:02X?}");
+        }
+        assert!(decode_mmio(&[0x8B, 0xC0]).is_none());
+    }
 }
