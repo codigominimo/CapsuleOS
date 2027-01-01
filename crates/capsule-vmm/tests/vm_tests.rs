@@ -653,7 +653,7 @@ fn test_whpx_boots_64bit_kernel_entry() {
     vm.load_linux(&image, "console=ttyS0", None).unwrap();
     let mut serial = Vec::new();
     let halted = vm
-        .run_whpx_for(std::time::Duration::from_secs(5), None, |b| serial.extend_from_slice(b))
+        .run_linux_for(std::time::Duration::from_secs(5), None, |b| serial.extend_from_slice(b))
         .unwrap();
     assert_eq!((halted, serial.as_slice()), (true, b"K1".as_slice()));
 }

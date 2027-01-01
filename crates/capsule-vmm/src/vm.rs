@@ -17,6 +17,7 @@ use crate::state::{VcpuExit, VmStatus};
 use crate::traits::VmmError;
 use capsule_boot::{LinuxBootInfo, LinuxKernelLoader};
 use capsule_core::types::GuestAddress;
+use capsule_cpu::long::{IoBus, LongCpu, LongExit};
 use capsule_cpu::{CpuExitReason, Registers, SimpleVcpu};
 use capsule_devices::{
     BochsVbe, Hpet, I8042Ps2Controller, IdeController, IoApic, LocalApic, PciBus, Pic8259, Pit8254, RtcCmos, Uart16550,
@@ -29,7 +30,12 @@ use capsule_whpx::{WhpxPartition, WhpxRegs, WhpxRunExit};
 enum ExecutionBackend {
     Software(SimpleVcpu),
     Whpx(WhpxPartition),
+    /// Interprete de 64 bits, para arrancar Linux sin virtualizacion por hardware.
+    Long(Option<Box<LongCpu>>),
 }
+
+/// Instrucciones del interprete entre dos atenciones a los dispositivos.
+const LONG_BUDGET: u64 = 20_000;
 
 struct VmBus<'a> {
     mem: &'a mut GuestMemory,
@@ -426,8 +432,9 @@ impl VirtualMachine {
         regs.rbp = 0;
         self.set_regs(&regs);
 
-        // Con WHPX y un kernel de 64 bits se usa el protocolo de arranque de 64 bits.
-        if let (ExecutionBackend::Whpx(_), Some(entry64)) = (&self.exec, boot_info.entry64) {
+        // Con un kernel de 64 bits se usa el protocolo de arranque de 64 bits,
+        // con WHPX o, si no lo hay, con el interprete.
+        if let Some(entry64) = boot_info.entry64 {
             // GDT: nula, sin uso, __BOOT_CS (0x10) y __BOOT_DS (0x18).
             let gdt: [u64; 4] = [0, 0, 0x00AF_9B00_0000_FFFF, 0x00CF_9300_0000_FFFF];
             let bytes: Vec<u8> = gdt.iter().flat_map(|e| e.to_le_bytes()).collect();
@@ -444,6 +451,12 @@ impl VirtualMachine {
             if let ExecutionBackend::Whpx(p) = &mut self.exec {
                 p.enter_long_mode(boot_info.pml4_addr.raw(), LINUX_GDT_ADDR, 31)
                     .map_err(|e| VmmError::InitializationFailed(e.to_string()))?;
+            } else {
+                let mut cpu = LongCpu::new(&mut self.memory, boot_info.pml4_addr.raw(), LINUX_GDT_ADDR, 31);
+                cpu.rip = entry64;
+                cpu.regs[capsule_cpu::long::RSP] = regs.rsp;
+                cpu.regs[capsule_cpu::long::RSI] = regs.rsi;
+                self.exec = ExecutionBackend::Long(Some(Box::new(cpu)));
             }
         }
 
@@ -466,22 +479,24 @@ impl VirtualMachine {
             .unwrap_or_default()
     }
 
-    /// Ejecuta una VM WHPX hasta HLT, un error o agotar el tiempo, entregando la salida serie.
+    /// Ejecuta un Linux cargado hasta HLT, un error o agotar el tiempo, entregando la salida serie.
     /// Devuelve `true` si el guest se detuvo con HLT.
-    pub fn run_whpx_for(
+    pub fn run_linux_for(
         &mut self,
         timeout: Duration,
         input: Option<&std::sync::mpsc::Receiver<Vec<u8>>>,
         mut sink: impl FnMut(&[u8]),
     ) -> Result<bool, VmmError> {
         let canceller = match &self.exec {
-            ExecutionBackend::Whpx(p) => p.canceller(),
+            ExecutionBackend::Whpx(p) => Some(p.canceller()),
+            ExecutionBackend::Long(_) => None,
             ExecutionBackend::Software(_) => return Err(VmmError::Unsupported),
         };
         let done = AtomicBool::new(false);
         std::thread::scope(|scope| {
             // Sin salidas del guest, `run` no vuelve: se interrumpe periódicamente.
             scope.spawn(|| {
+                let Some(canceller) = canceller else { return };
                 while !done.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_millis(50));
                     canceller.cancel();
@@ -514,6 +529,14 @@ impl VirtualMachine {
     pub fn get_regs(&mut self) -> Registers {
         match &mut self.exec {
             ExecutionBackend::Software(cpu) => cpu.regs,
+            ExecutionBackend::Long(cpu) => {
+                let mut r = Registers::new();
+                if let Some(cpu) = cpu {
+                    r.rip = cpu.rip;
+                    r.rflags = cpu.rflags;
+                }
+                r
+            }
             ExecutionBackend::Whpx(p) => match p.get_regs() {
                 Ok(r) => whpx_to_regs(r),
                 Err(_) => Registers::new(),
@@ -524,6 +547,7 @@ impl VirtualMachine {
     pub fn set_regs(&mut self, regs: &Registers) {
         match &mut self.exec {
             ExecutionBackend::Software(cpu) => cpu.regs = *regs,
+            ExecutionBackend::Long(_) => {}
             ExecutionBackend::Whpx(p) => {
                 let _ = p.set_regs(&regs_to_whpx(regs));
             }
@@ -534,6 +558,11 @@ impl VirtualMachine {
     pub fn set_rip(&mut self, rip: u64) {
         match &mut self.exec {
             ExecutionBackend::Software(cpu) => cpu.regs.rip = rip,
+            ExecutionBackend::Long(cpu) => {
+                if let Some(cpu) = cpu {
+                    cpu.rip = rip;
+                }
+            }
             ExecutionBackend::Whpx(p) => {
                 if let Ok(mut r) = p.get_regs() {
                     r.rip = rip;
@@ -765,6 +794,9 @@ impl VirtualMachine {
             self.status = VmStatus::Running;
         }
         self.tick_platform();
+        if matches!(self.exec, ExecutionBackend::Long(_)) {
+            return self.run_interpreter();
+        }
         self.deliver_pending_interrupt_software()?;
 
         match self.backend_kind {
@@ -773,7 +805,7 @@ impl VirtualMachine {
                     let mut bus = VmBus { mem: &mut self.memory, devices: &mut self.devices };
                     match &mut self.exec {
                         ExecutionBackend::Software(cpu) => cpu.step(&mut bus),
-                        ExecutionBackend::Whpx(_) => return Err(VmmError::Unsupported),
+                        _ => return Err(VmmError::Unsupported),
                     }
                 };
                 match cpu_res {
@@ -823,6 +855,44 @@ impl VirtualMachine {
             }
             VmBackendKind::Whpx => {
                 self.run_whpx_until_exit_or_continue()
+            }
+        }
+    }
+
+    /// Interprete: entrega la interrupcion pendiente y ejecuta una tanda de instrucciones.
+    fn run_interpreter(&mut self) -> Result<Option<VcpuExit>, VmmError> {
+        let ExecutionBackend::Long(slot) = &mut self.exec else {
+            return Err(VmmError::Unsupported);
+        };
+        // La CPU sale de la maquina mientras corre, para que esta atienda sus puertos.
+        let mut cpu = slot.take().ok_or(VmmError::Unsupported)?;
+        let mut delivered = Ok(());
+        if cpu.interruptible() && self.pic_has_pending() {
+            if let Some(vector) = self.take_pic_interrupt_vector() {
+                delivered = cpu.interrupt(vector);
+            }
+        }
+        let exit = match delivered {
+            Ok(()) => cpu.run(LONG_BUDGET, self),
+            Err(text) => LongExit::Error(text),
+        };
+        let (rip, waiting) = (cpu.rip, cpu.rflags & capsule_cpu::long::IF != 0);
+        self.exec = ExecutionBackend::Long(Some(cpu));
+        match exit {
+            LongExit::Budget | LongExit::Io => Ok(None),
+            LongExit::Halt if waiting => {
+                if !self.pic_has_pending() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Ok(None)
+            }
+            LongExit::Halt => {
+                self.status = VmStatus::Halted;
+                Ok(Some(VcpuExit::Halt))
+            }
+            LongExit::Error(text) => {
+                self.status = VmStatus::Error;
+                Err(VmmError::VcpuError(format!("{text} en RIP 0x{rip:X}")))
             }
         }
     }
@@ -1345,5 +1415,19 @@ mod mmio_tests {
             assert_eq!((op.size, op.length), (size, length), "{code:02X?}");
         }
         assert!(decode_mmio(&[0x8B, 0xC0]).is_none());
+    }
+}
+
+impl IoBus for VirtualMachine {
+    fn io_in(&mut self, port: u16, size: u8) -> u32 {
+        if self.io_in_handled(port) {
+            self.dispatch_io_in(port, size)
+        } else {
+            u32::MAX
+        }
+    }
+
+    fn io_out(&mut self, port: u16, value: u32, size: u8) {
+        self.dispatch_io_out(port, value, size);
     }
 }

@@ -1,4 +1,4 @@
-//! Arranque de Linux con WHPX desde la línea de comandos y desde cápsulas `.exe`.
+//! Arranque de Linux (con WHPX o con la CPU emulada) desde la línea de comandos y desde cápsulas `.exe`.
 
 use capsule_bundle::{CapsuleBundle, CapsuleManifest, PayloadCompression};
 use capsule_core::types::ByteSize;
@@ -107,17 +107,26 @@ fn run_linux(
     memory_mib: u32,
     disk: Option<Box<dyn BlockDevice>>,
 ) -> Result<(), Box<dyn Error>> {
-    let mut vm = VirtualMachine::new_whpx(VmConfig {
+    // Se usa WHPX si esta disponible; si no, la CPU emulada. CAPSULE_BACKEND=software la fuerza.
+    let backend = if std::env::var_os("CAPSULE_BACKEND").is_some_and(|v| v == "software") {
+        VmBackendKind::Software
+    } else {
+        VmBackendKind::Whpx
+    };
+    let mut vm = VirtualMachine::new(VmConfig {
         name: "linux".to_string(),
         vcpu_count: 1,
         memory_size: ByteSize::from_mib(u64::from(memory_mib)),
-        backend: VmBackendKind::Whpx,
+        backend,
         firmware_bios_path: None,
         firmware_uefi_path: None,
         linux_kernel_path: None,
         linux_initrd_path: None,
         linux_cmdline: None,
     })?;
+    if vm.backend_kind() == VmBackendKind::Software {
+        eprintln!("[capsule] sin WHPX: se usa la CPU emulada, mucho mas lenta");
+    }
     if let Some(disk) = disk {
         vm.attach_virtio_disk(disk);
     }
@@ -148,7 +157,7 @@ fn run_linux(
     // Con initrd la sesión es interactiva; sin él, basta con ver el arranque.
     let seconds = if initrd.is_some() { u64::from(u32::MAX) } else { 20 };
     let mut held = Vec::new();
-    let result = vm.run_whpx_for(Duration::from_secs(seconds), Some(&rx), |bytes| {
+    let result = vm.run_linux_for(Duration::from_secs(seconds), Some(&rx), |bytes| {
         let mut out = std::io::stdout();
         if raw {
             let _ = out.write_all(bytes);

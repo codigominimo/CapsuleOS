@@ -26,7 +26,7 @@ La idea: descargas `Alpine.exe`, haces doble clic y se abre una ventana con Alpi
 | Área | Estado |
 |---|---|
 | Ventana de diagnóstico del equipo (Windows, CPU, memoria, WHPX) | Funciona |
-| CPU x86-64 emulada | Parcial: un subconjunto de instrucciones |
+| CPU x86-64 emulada | Arranca Alpine Linux en equipos sin WHPX, mucho más despacio (unos 2 minutos en un Ryzen 7 3750H) |
 | Aceleración por hardware (WHPX) | Alpine Linux arranca desde un disco virtual, con consola por el puerto serie, y conserva los cambios |
 | Discos RAW y VHD, con cambios guardados aparte (copy-on-write) | Funciona en las pruebas |
 | Dispositivos virtuales (puerto serie, disco IDE, PCI, teclado, ratón) | Versiones básicas |
@@ -70,7 +70,7 @@ Otras pruebas, cada una sobre una parte del sistema:
 | `test-framebuffer` | Vídeo |
 | `test-input` | Teclado y ratón |
 | `test-whpx` | Aceleración por hardware |
-| `boot-linux <kernel> [initrd]` | Inicia un kernel Linux de 64 bits con WHPX y muestra su consola serie |
+| `boot-linux <kernel> [initrd]` | Inicia un kernel Linux de 64 bits y muestra su consola serie |
 | `test-firmware`, `test-cdrom` | Arranque desde disco o CD |
 | `test-bundle`, `test-capsule-build` | Empaquetado en `.exe` |
 
@@ -120,7 +120,7 @@ Con los archivos del paso anterior:
 .\target\release\capsule.exe pack vmlinuz-virt alpine-initramfs Alpine.exe
 ```
 
-Al abrir `Alpine.exe` arranca Alpine en su consola. Lo que guardes queda en `Alpine.exe.data`, junto al ejecutable. El equipo necesita Windows con la **Plataforma del hipervisor de Windows** activada. Si repartes la cápsula, ten en cuenta las licencias de lo que lleva dentro (el kernel de Linux es GPL).
+Al abrir `Alpine.exe` arranca Alpine en su consola. Lo que guardes queda en `Alpine.exe.data`, junto al ejecutable. Con la **Plataforma del hipervisor de Windows** activada arranca en segundos. Sin ella, la cápsula usa sola la CPU emulada de CapsuleOS: funciona igual, pero tarda unos 2 minutos en arrancar y los decimales de doble precisión extendida (`long double`) pierden precisión. Para probar ese modo en un equipo que sí tiene WHPX, define la variable de entorno `CAPSULE_BACKEND=software`. Si repartes la cápsula, ten en cuenta las licencias de lo que lleva dentro (el kernel de Linux es GPL).
 
 ## Cómo está organizado
 

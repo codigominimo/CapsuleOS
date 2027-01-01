@@ -3,6 +3,7 @@
 //! Modelo de ejecución de la CPU x86-64, registros arquitecturales y decodificador/ejecutor de instrucciones.
 
 pub mod flags;
+pub mod long;
 mod interrupts;
 pub mod modrm;
 pub mod registers;
