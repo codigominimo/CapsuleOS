@@ -114,7 +114,8 @@ if [ -e /sys/class/net/eth0 ]; then
 fi
 echo "Alpine $(cat /etc/alpine-release) en CapsuleOS. Escribe 'poweroff' para salir."
 while true; do
-    setsid -c sh -l </dev/ttyS0 >/dev/ttyS0 2>&1
+    # El puerto serie no informa del tamaño: resize se lo pregunta a la consola de Windows.
+    setsid -c sh -c 'resize >/dev/null; exec sh -l' </dev/ttyS0 >/dev/ttyS0 2>&1
 done
 '@
 

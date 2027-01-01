@@ -82,7 +82,7 @@ cargo test --workspace
 
 ### Una consola Linux
 
-Necesitas un kernel Linux de 64 bits y un BusyBox estático (no vienen incluidos). El teclado se envía línea a línea, y para salir se usa `poweroff -f`.
+Necesitas un kernel Linux de 64 bits y un BusyBox estático (no vienen incluidos). Para salir se usa `poweroff -f`.
 
 ```powershell
 .\scripts\make-initramfs.ps1 -BusyBox .\busybox
@@ -111,6 +111,8 @@ fsutil file createnew alpine.img 268435456
 ```
 
 La primera vez instala Alpine en el disco. Los cambios se guardan en `alpine.img.cow` y se sale con `poweroff`.
+
+Las teclas llegan a Alpine según se pulsan (Tab, flechas y Ctrl+C incluidas) y la sesión toma el tamaño de la ventana al abrirse. Si cambias el tamaño después, ejecuta `resize`.
 
 ### Una cápsula: Alpine en un solo `.exe`
 
