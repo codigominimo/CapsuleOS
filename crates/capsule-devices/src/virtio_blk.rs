@@ -17,6 +17,7 @@ const DESC_WRITE: u16 = 2;
 const T_IN: u32 = 0;
 const T_OUT: u32 = 1;
 const T_FLUSH: u32 = 4;
+const T_GET_ID: u32 = 8;
 const S_OK: u8 = 0;
 const S_IOERR: u8 = 1;
 const S_UNSUPPORTED: u8 = 2;
@@ -74,6 +75,7 @@ pub struct VirtioBlkPci {
     status: u8,
     isr: u8,
     notified: bool,
+    slot: u8,
 }
 
 struct Descriptor {
@@ -84,10 +86,16 @@ struct Descriptor {
 
 impl VirtioBlkPci {
     pub fn new(disk: Box<dyn BlockDevice>) -> Self {
+        Self::at_slot(disk, 0)
+    }
+
+    /// Disco numero `slot` (desde 0): ocupa 00:04+slot con su propio BAR0.
+    pub fn at_slot(disk: Box<dyn BlockDevice>, slot: u8) -> Self {
         Self {
             disk,
             command: 0,
-            bar0: 0xC080,
+            bar0: 0xC080 + u16::from(slot) * BAR_SIZE,
+            slot,
             irq_line: 11,
             guest_features: 0,
             queue_select: 0,
@@ -236,6 +244,16 @@ impl VirtioBlkPci {
                 Ok(())
             }),
             T_FLUSH => self.disk.flush().map_err(|_| S_IOERR),
+            // Numero de serie: sin el, Linux no crea /dev/disk/by-id.
+            T_GET_ID => data.first().ok_or(S_IOERR).and_then(|d| {
+                let mut id = [0u8; 20];
+                let name = format!("capsule-{}", self.slot);
+                id[..name.len()].copy_from_slice(name.as_bytes());
+                let len = (d.len as usize).min(id.len());
+                write(mem, d.addr, &id[..len]).ok_or(S_IOERR)?;
+                written += len as u32;
+                Ok(())
+            }),
             _ => Err(S_UNSUPPORTED),
         };
         write(mem, status.addr, &[result.err().unwrap_or(S_OK)])?;
@@ -255,7 +273,7 @@ fn write(mem: &mut GuestMemory, addr: u64, data: &[u8]) -> Option<()> {
 
 impl PciDevice for VirtioBlkPci {
     fn bdf(&self) -> (u8, u8, u8) {
-        (0, 4, 0)
+        (0, 4 + self.slot, 0)
     }
 
     fn config_read(&mut self, offset: u8, size: u8) -> u32 {

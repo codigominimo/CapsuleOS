@@ -33,7 +33,7 @@ use capsule_boot::HDRS_MAGIC;
 mod capsule;
 mod keymap;
 mod window;
-use capsule::{run_boot_linux, run_pack};
+use capsule::{run_boot_linux, run_boot_uefi, run_pack};
 use capsule_bundle::{CapsuleBundle, CapsuleManifest, PayloadCompression};
 use capsule_core::types::{ByteSize, GuestAddress};
 use capsule_core::{HostInfo, WhpxStatus, CAPSULE_VERSION};
@@ -3247,6 +3247,14 @@ fn main() {
     if let Some(pos) = args.iter().position(|arg| arg == "boot-linux") {
         if let Err(e) = run_boot_linux(&args[pos + 1..]) {
             eprintln!("Error en boot-linux: {}", e);
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    if let Some(pos) = args.iter().position(|arg| arg == "boot-uefi") {
+        if let Err(e) = run_boot_uefi(&args[pos + 1..]) {
+            eprintln!("Error en boot-uefi: {}", e);
             std::process::exit(1);
         }
         return;

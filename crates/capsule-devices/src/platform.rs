@@ -268,6 +268,14 @@ impl RtcCmos {
 
     pub fn handles_port(&self, port: u16) -> bool { matches!(port, 0x70 | 0x71) }
 
+    /// Anota la RAM como en un PC, para que el firmware la lea (hasta 4 GiB).
+    pub fn set_ram_size(&mut self, bytes: u64) {
+        let above_1m = (bytes.saturating_sub(1 << 20) >> 10).min(0xFFFF) as u16;
+        let above_16m = (bytes.saturating_sub(16 << 20) >> 16).min(0xFFFF) as u16;
+        self.cmos[0x30..0x32].copy_from_slice(&above_1m.to_le_bytes());
+        self.cmos[0x34..0x36].copy_from_slice(&above_16m.to_le_bytes());
+    }
+
     fn update_time(&mut self) {
         let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
         let s = (secs % 60) as u8;

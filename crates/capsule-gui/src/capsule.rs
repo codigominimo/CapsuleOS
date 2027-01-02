@@ -164,7 +164,18 @@ fn run_linux(
     if info.entry64.is_none() {
         return Err("el kernel no ofrece punto de entrada de 64 bits".into());
     }
+    // Con initrd la sesión es interactiva; sin él, basta con ver el arranque.
+    let seconds = if initrd.is_some() { u64::from(u32::MAX) } else { 20 };
+    run_session(vm, framebuffer, seconds)
+}
 
+/// Ejecuta una máquina ya cargada, con la consola serie y, si hay pantalla, la ventana.
+fn run_session(
+    mut vm: VirtualMachine,
+    framebuffer: Option<capsule_boot::Framebuffer>,
+    seconds: u64,
+) -> Result<(), Box<dyn Error>> {
+    let window = framebuffer.is_some();
     if window {
         release_own_console();
     }
@@ -187,8 +198,6 @@ fn run_linux(
         }
     });
 
-    // Con initrd la sesión es interactiva; sin él, basta con ver el arranque.
-    let seconds = if initrd.is_some() { u64::from(u32::MAX) } else { 20 };
     let mut held = Vec::new();
     let screen = window.then(|| crate::window::open("CapsuleOS", SCREEN.0, SCREEN.1));
     let mut frame = vec![0u8; framebuffer.map_or(0, |fb| fb.len())];
@@ -261,6 +270,47 @@ pub fn run_boot_linux(args: &[String]) -> Result<(), Box<dyn Error>> {
     };
     let cmdline = args.get(2).map_or(CMDLINE, String::as_str);
     run_linux(&kernel, initrd.as_deref(), cmdline, MEMORY_MIB, disk, window)
+}
+
+/// `boot-uefi <rom> [--iso <imagen>] [--disk <archivo>] [--size <GiB>] [--ram <MiB>]`
+pub fn run_boot_uefi(args: &[String]) -> Result<(), Box<dyn Error>> {
+    const USAGE: &str = "uso: capsule boot-uefi <rom> [--iso <imagen>] [--disk <archivo>] [--size <GiB>] [--ram <MiB>]";
+    let (rom, mut rest) = args.split_first().ok_or(USAGE)?;
+    let (mut iso, mut disk, mut size_gib, mut ram_mib) = (None, None, 32u64, 2048u64);
+    while let [name, value, tail @ ..] = rest {
+        match name.as_str() {
+            "--iso" => iso = Some(value),
+            "--disk" => disk = Some(value),
+            "--size" => size_gib = value.parse()?,
+            "--ram" => ram_mib = value.parse()?,
+            _ => return Err(USAGE.into()),
+        }
+        rest = tail;
+    }
+    if !rest.is_empty() {
+        return Err(USAGE.into());
+    }
+    let mut vm = VirtualMachine::new_whpx(VmConfig {
+        name: "uefi".to_string(),
+        vcpu_count: 1,
+        memory_size: ByteSize::from_mib(ram_mib),
+        backend: VmBackendKind::Whpx,
+        firmware_bios_path: None,
+        firmware_uefi_path: None,
+        linux_kernel_path: None,
+        linux_initrd_path: None,
+        linux_cmdline: None,
+    })?;
+    // El orden importa: el firmware prueba primero el disco instalado y luego la ISO.
+    if let Some(path) = disk {
+        // Disperso: ocupa lo que el guest escribe, no el tamaño máximo.
+        vm.attach_virtio_disk(open_overlay(ZeroDisk(size_gib << 21), path)?);
+    }
+    if let Some(path) = iso {
+        vm.attach_virtio_disk(Box::new(RawDiskImage::open_read_only(path, 512)?));
+    }
+    vm.load_firmware(&std::fs::read(rom)?)?;
+    run_session(vm, None, u64::from(u32::MAX))
 }
 
 /// `pack <kernel> <initrd> <salida.exe> [MiB de disco]`

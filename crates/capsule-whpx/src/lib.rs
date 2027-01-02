@@ -202,6 +202,8 @@ pub struct WhpxPartition {
     vcpu_id: u32,
     mem_size: u64,
     interrupt_window_requested: bool,
+    /// Copia de la ROM de firmware; la particion la usa mientras viva.
+    rom: Option<GuestMemory>,
 }
 
 impl fmt::Debug for WhpxPartition {
@@ -239,7 +241,7 @@ impl WhpxPartition {
             let hr = (api.create_vp)(partition, 0, 0);
             if hr != S_OK { let _=(api.unmap_gpa_range)(partition,0,memory.size() as u64); let _=(api.delete_partition)(partition); return Err(WhpxError::CallFailed("WHvCreateVirtualProcessor", hr)); }
 
-            let mut this = Self { api, partition, vcpu_id: 0, mem_size: memory.size() as u64, interrupt_window_requested: false };
+            let mut this = Self { api, partition, vcpu_id: 0, mem_size: memory.size() as u64, interrupt_window_requested: false, rom: None };
             if let Err(e) = this.init_basic_state() {
                 let _ = (this.api.delete_vp)(this.partition, 0);
                 let _ = (this.api.unmap_gpa_range)(this.partition, 0, this.mem_size);
@@ -276,6 +278,34 @@ impl WhpxPartition {
             s(RegName::Ss, data_seg), s(RegName::Fs, data_seg), s(RegName::Gs, data_seg),
         ]);
         self.set_reg_vals(&pairs)
+    }
+
+    /// Mapea una ROM de solo lectura y ejecucion en `gpa`, fuera de la RAM.
+    pub fn map_rom(&mut self, gpa: u64, data: &[u8]) -> Result<(), WhpxError> {
+        if gpa < self.mem_size || self.rom.is_some() {
+            return Err(WhpxError::InvalidState("la ROM solapa la RAM o ya hay una".into()));
+        }
+        let mut rom = GuestMemory::new(data.len()).map_err(|e| WhpxError::InvalidState(e.to_string()))?;
+        rom.write_bytes(capsule_core::types::GuestAddress::new(0), data)
+            .map_err(|e| WhpxError::InvalidState(e.to_string()))?;
+        let flags = WHV_MAP_GPA_RANGE_FLAG_READ | WHV_MAP_GPA_RANGE_FLAG_EXECUTE;
+        let hr = unsafe {
+            (self.api.map_gpa_range)(self.partition, rom.as_ptr() as *const c_void, gpa, rom.size() as u64, flags)
+        };
+        if hr != S_OK { return Err(WhpxError::CallFailed("WHvMapGpaRange (ROM)", hr)); }
+        self.rom = Some(rom);
+        Ok(())
+    }
+
+    /// Estado de un x86 recien encendido: modo real, en el vector de reset 0xFFFFFFF0.
+    pub fn reset_to_vector(&mut self) -> Result<(), WhpxError> {
+        let code = SegmentReg { base: 0xFFFF_0000, limit: 0xFFFF, selector: 0xF000, attributes: 0x9B };
+        let pairs = [
+            (RegName::Cs as u32, RegVal { segment: code }),
+            (RegName::Rip as u32, RegVal { reg64: 0xFFF0 }),
+            (RegName::Cr0 as u32, RegVal { reg64: 0x6000_0010 }),
+        ];
+        unsafe { self.set_reg_vals(&pairs) }
     }
 
     pub fn get_regs(&mut self) -> Result<WhpxRegs, WhpxError> {

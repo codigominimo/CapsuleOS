@@ -477,6 +477,33 @@ impl VirtualMachine {
         Ok(boot_info)
     }
 
+    /// Carga un firmware plano (como `qemu -bios`) que termina en 4 GiB y deja la CPU en el
+    /// vector de reset. Solo con WHPX: la CPU emulada no tiene modo real.
+    pub fn load_firmware(&mut self, rom: &[u8]) -> Result<(), VmmError> {
+        let fail = |text: &str| VmmError::InitializationFailed(text.to_string());
+        let ram = self.memory.size() as u64;
+        // Por encima quedan el hueco de PCI y la propia ROM.
+        if ram > 3 << 30 {
+            return Err(fail("con firmware la RAM maxima es de 3 GiB"));
+        }
+        if rom.is_empty() || rom.len() % 4096 != 0 || rom.len() > 16 << 20 {
+            return Err(fail("la ROM debe medir un multiplo de 4 KiB, hasta 16 MiB"));
+        }
+        let ExecutionBackend::Whpx(p) = &mut self.exec else {
+            return Err(fail("el arranque por firmware necesita WHPX"));
+        };
+        p.map_rom((1 << 32) - rom.len() as u64, rom).map_err(|e| fail(&e.to_string()))?;
+        p.reset_to_vector().map_err(|e| fail(&e.to_string()))?;
+        for dev in &mut self.devices {
+            if let Some(rtc) = dev.as_any_mut().downcast_mut::<RtcCmos>() {
+                rtc.set_ram_size(ram);
+            } else if let Some(pit) = dev.as_any_mut().downcast_mut::<Pit8254>() {
+                pit.set_realtime();
+            }
+        }
+        Ok(())
+    }
+
     /// Reserva una pantalla al final de la RAM. Debe llamarse antes de `load_linux`.
     pub fn enable_framebuffer(&mut self, width: u16, height: u16) -> Framebuffer {
         const MIB: u64 = 1 << 20;
@@ -497,7 +524,8 @@ impl VirtualMachine {
     /// Conecta un disco virtio-blk al bus PCI.
     pub fn attach_virtio_disk(&mut self, disk: Box<dyn capsule_storage::BlockDevice>) {
         if let Some(pci) = self.devices.iter_mut().find_map(|d| d.as_any_mut().downcast_mut::<PciBus>()) {
-            pci.attach_device(Box::new(VirtioBlkPci::new(disk)));
+            let slot = pci.devices().iter().filter(|d| d.as_any().is::<VirtioBlkPci>()).count();
+            pci.attach_device(Box::new(VirtioBlkPci::at_slot(disk, slot as u8)));
         }
     }
 
