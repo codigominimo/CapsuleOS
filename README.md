@@ -132,6 +132,12 @@ Para generar el `capsule.exe` que se publica, con el tamaño mínimo:
 .\scripts\build-release.ps1
 ```
 
+Si se le da un kernel y un initramfs de Alpine, antes hace un arranque de entrenamiento y optimiza con ese perfil (PGO). Sin WHPX, el binario resultante gastó alrededor de un tercio menos de procesador en arrancar. Necesita `rustup component add llvm-tools-preview` y tarda unos minutos más.
+
+```powershell
+.\scripts\build-release.ps1 -TrainKernel vmlinuz-virt -TrainInitramfs alpine-initramfs
+```
+
 ## Cómo está organizado
 
 | Carpeta en `crates/` | Contenido |
